@@ -6,11 +6,11 @@ window.MazeView=(()=>{
   panel.id='mazeAtlas';panel.hidden=true;
   panel.setAttribute('aria-label','实车迷宫累计地图');
   panel.innerHTML=`<canvas id="mazeCanvas" aria-label="累计俯视地图，滚轮缩放，拖动平移"></canvas>
-    <div id="mazeEmpty" class="scene-empty"><div class="empty-symbol"><svg aria-hidden="true"><use href="#i-map"/></svg></div><h2>等待本轮地图</h2><p>取得控制权后，点「准备漫游」检查传感器</p></div>`;
+    <div id="mazeEmpty" class="scene-empty"><div class="empty-symbol"><svg aria-hidden="true"><use href="#i-map"/></svg></div><h2>等待本轮地图</h2><p>取得控制权后，点「准备导航」检查传感器</p></div>`;
   el('cloudCanvas').after(panel);
   const gridLegend=document.createElement('span');
   gridLegend.id='mazeGridLegend';gridLegend.hidden=true;
-  gridLegend.innerHTML='<span><i class="dot seen"></i>已观测</span><span><i class="dot mark"></i>累计障碍</span><span><i class="dot echo"></i>本帧回波</span><span><i class="dot pad"></i>估计底座</span><span><i class="line trail"></i>实走轨迹</span><span><i class="line route"></i>规划路线</span>';
+  gridLegend.innerHTML='<span><i class="dot seen"></i>已观测</span><span><i class="dot mark"></i>累计障碍</span><span><i class="dot echo"></i>本帧回波</span><span><i class="line trail"></i>实走轨迹</span><span><i class="line route"></i>规划路线</span>';
   scene.querySelector('.scene-legend').append(gridLegend);
   const canvas=el('mazeCanvas'),ctx=canvas.getContext('2d');
   let data=null,enabled=false,owned=false,prepared=false,view='fit',scale=38,pan=[0,0],drag=null;
@@ -44,6 +44,36 @@ window.MazeView=(()=>{
   canvas.onpointermove=e=>{if(!drag)return;view='pan';pan=[drag[2]-(e.clientX-drag[0])/scale,drag[3]+(e.clientY-drag[1])/scale];draw();};
   canvas.onpointercancel=()=>{drag=null;};
   canvas.onpointerup=()=>{drag=null;};
+  let boundaryCorner=null;
+  const boundsButton=document.createElement('button');
+  boundsButton.type='button';boundsButton.className='text-button';boundsButton.textContent='标记场地边界';
+  gridLegend.append(boundsButton);
+  boundsButton.onclick=()=>{
+    if(!owned||!prepared||!freshMap()){message('请先准备导航并取得控制权');return;}
+    boundaryCorner={id:data.id};
+    message('请在通行图上依次单击矩形场地的两个对角');
+  };
+  function mapPoint(e){
+    const rect=canvas.getBoundingClientRect();
+    return [pan[0]+(e.clientX-rect.left-visibleWidth(rect)/2)/scale,pan[1]-(e.clientY-rect.top-rect.height/2)/scale];
+  }
+  canvas.onclick=async e=>{
+    if(!boundaryCorner)return;
+    if(!owned||!prepared||!freshMap()||boundaryCorner.id!==data.id){boundaryCorner=null;return;}
+    const [x,y]=mapPoint(e);
+    if(!boundaryCorner.point){boundaryCorner.point=[x,y];message('请选择场地的另一个对角');return;}
+    const [x2,y2]=boundaryCorner.point;boundaryCorner=null;
+    try{await post('/api/maze/goal',{kind:'bounds',id:data.id,x,y,x2,y2});message('已标记场地，导航将寻找可通行的出口');await readMap();}
+    catch(error){message(error.message);}
+  };
+  canvas.ondblclick=async e=>{
+    if(!enabled||!owned||!prepared||!freshMap())return;
+    if(boundaryCorner)return;
+    const [x,y]=mapPoint(e);
+    try{await post('/api/maze/goal',{kind:'exit',id:data.id,x,y});await readMap();}
+    catch(error){message(error.message);}
+  };
+  canvas.title='双击已观测的通道指定出口，拖动平移';
   function tileImage(encoded,n){
     const binary=atob(encoded),t=document.createElement('canvas');t.width=t.height=n;
     const c=t.getContext('2d'),im=c.createImageData(n,n);
@@ -55,7 +85,7 @@ window.MazeView=(()=>{
     c.putImageData(im,0,0);return t;
   }
   async function readMap(){
-    if(!enabled||surface!=='grid'||request)return;
+    if(!enabled||request)return;
     const seq=sequence,controller=request=new AbortController();
     try{
       const q=new URLSearchParams({id:data?.id||'',since:String(revision)});
@@ -77,7 +107,7 @@ window.MazeView=(()=>{
     const has=Boolean(data?.pose),empty=el('mazeEmpty');
     empty.hidden=has;
     empty.querySelector('p').textContent=currentTask?.phase==='preparing'?'正在等待雷达与定位':
-      online?owned?'点「准备漫游」检查传感器':'取得控制权后即可准备': '连接真机后，这里会显示通行图';
+      online?owned?'点「准备导航」检查传感器':'取得控制权后即可准备': '连接真机后，这里会显示通行图';
     if(!redraw||surface!=='grid'||!ctx)return;
     window.syncCloudControls?.();
     const w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return;
@@ -102,6 +132,10 @@ window.MazeView=(()=>{
       points.forEach((p,i)=>{const [x,y]=xy(p);if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);});ctx.stroke();ctx.setLineDash([]);
     }
     line(data.trail,'#9de2df',[]);line(data.route,'#ffe094',[5,4]);
+    if(data.bounds){
+      const [l,b,r,t]=data.bounds;
+      line([[l,b],[r,b],[r,t],[l,t],[l,b]],'#a4f3a8',[8,5]);
+    }
     if(freshMap()){
       ctx.fillStyle='#fff1a8';
       const size=Math.max(2,Math.min(4,.026*scale));
@@ -127,13 +161,19 @@ window.MazeView=(()=>{
     data:()=>enabled?data:null,
     freshReturns:()=>enabled&&freshMap(),
     gridView,gridFollowing:()=>view==='follow',
-    options(){return {mode:'roam'};},
+    options(){
+      if(!data?.exit&&!data?.bounds&&!data?.hint)return {mode:'roam'};
+      if(!freshMap())throw Error('等待读取本轮雷达地图');
+      return {mode:'explore',mapId:data.id};
+    },
     status(state,isOnline,isOwner){
       online=isOnline;owned=isOwner;prepared=state.preparedExperiment==='maze';
       currentTask=state.task?.experiment==='maze'?state.task:null;
       if(!enabled)return;
       const running=currentTask?.phase==='running';
-      const feedback=state.status||{},paused=feedback.paused===true;
+      const feedback=state.status||{},mapped=running&&!currentTask.nativeRoam;
+      const starting=running&&currentTask.awaitingActive===true;
+      const paused=!starting&&(mapped?data?.paused===true:feedback.paused===true);
       const actions={roam_forward:'沿通道前进',roam_turn:'沿弯道转向',pivot_to_path:'原地转向',
         roam_uturn:'死路掉头',roam_backtrack:'沿来路返回岔口',roam_return_detour:'沿雷达可见通路绕行',route_retreat:'沿已观测通道倒退',
         roam_slow_for_turn:'减速转向',roam_slow_for_gap:'减速沿已观测通道前进',roam_frontier:'沿已观测通道前往待探索支路',roam_explored:'已回到起点，已知支路均已走过',
@@ -151,18 +191,21 @@ window.MazeView=(()=>{
         roam_short_clearance:'短通道制动余量不足',roam_near_memory:'前方有历史近障记录，正在复核可移动空间',
         roam_near_return:'前方有近距回波，等待可用侧路'};
       el('progressLabel').textContent='行驶状态';
-      el('progress').textContent=running?(paused?'已暂停':actions[feedback.avoidance_state]||'检查通道'):'待命';
-      el('total').textContent='自主漫游';
+      const selecting=mapped&&(feedback.paused||!data?.leg);
+      el('progress').textContent=running?(starting?'等待车端确认启动':paused?'已暂停':selecting?(currentTask.log||data?.note||'正在选择通道'):actions[feedback.avoidance_state]||'检查通道'):(currentTask?.phase==='failed'?'任务已停止':'待命');
+      if(mapped&&isOnline)el('paused').textContent=paused?'已暂停':selecting?'停车规划中':'导航中';
+      el('total').textContent=data?.exit?'导航至指定出口':data?.bounds?'寻找场地出口':'车载自主漫游';
       el('progressPercent').textContent='';el('bar').style.width='0%';
       el('taskProgress').removeAttribute('aria-valuenow');
       const start=document.querySelector('[data-command="start"]');
-      start.textContent=currentTask?.phase==='preparing'?'准备中…':currentTask?.phase==='stopping'?'停止中…':running?'漫游中':prepared?'开始漫游':'准备漫游';
+      start.textContent=currentTask?.phase==='preparing'?'准备中…':currentTask?.phase==='stopping'?'停止中…':running?'导航中':prepared?'开始导航':'准备导航';
       if(running){
         el('stage').textContent=isOnline?el('progress').textContent:'监控链路中断';
-        el('reason').textContent=isOnline?'持续探路，确认驶出后点击停止运动':'最后报告为运行中，等待车端更新；立即停车请用现场遥控器或急停';
+        el('reason').textContent=isOnline?(currentTask.nativeRoam?(actions[feedback.avoidance_state]||feedback.avoidance_reason||'车载雷达持续选路'):data?.note||'正在选择可通行路线'):'监控中断，等待车端反馈';
         for(const name of ['manual','auto'])document.querySelector('[data-command="'+name+'"]').disabled=true;
       }
       if(prepared&&state.startBlockReason)el('reason').textContent=state.startBlockReason;
+      if(currentTask?.phase==='failed'&&currentTask.log)el('reason').textContent=currentTask.log;
       for(const [name,allowed] of [['pause',running&&!paused],['resume',running&&paused]]){
         const button=document.querySelector('[data-command="'+name+'"]');button.disabled=button.disabled||!allowed;
       }

@@ -13,13 +13,15 @@ $tarPath=Join-Path $env:WINDIR 'System32/tar.exe'
 $sshPath=Join-Path $env:WINDIR 'System32/OpenSSH/ssh.exe'
 $scpPath=Join-Path $env:WINDIR 'System32/OpenSSH/scp.exe'
 $keyPath=Join-Path $env:USERPROFILE '.ssh/robot_lab_ed25519'
-$sshOptions=@('-i',$keyPath,'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlias=10.226.235.72')
+$robotIp=(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'robot-address.json') | ConvertFrom-Json).ip
+if ([System.Net.IPAddress]::Parse($robotIp).AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) { throw 'Invalid robot IPv4 address' }
+$sshOptions=@('-i',$keyPath,'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlias=robot-lab-orin-229')
 & $tarPath -czf $archivePath --exclude=__pycache__ --exclude=.git -C $projectRoot @sourcePaths
 if($LASTEXITCODE -ne 0){throw 'Source archive failed'}
-& $scpPath @sshOptions $archivePath 'nvidia@10.107.60.72:/home/nvidia/lab26-console-stage/robot_source.tar.gz'
+& $scpPath @sshOptions $archivePath "nvidia@${robotIp}:/home/nvidia/lab26-console-stage/robot_source.tar.gz"
 if($LASTEXITCODE -ne 0){throw 'Source upload failed'}
-& $scpPath @sshOptions (Join-Path $PSScriptRoot 'sync_robot_source.sh') 'nvidia@10.107.60.72:/home/nvidia/lab26-console-stage/sync_robot_source.sh'
+& $scpPath @sshOptions (Join-Path $PSScriptRoot 'sync_robot_source.sh') "nvidia@${robotIp}:/home/nvidia/lab26-console-stage/sync_robot_source.sh"
 if($LASTEXITCODE -ne 0){throw 'Sync script upload failed'}
-& $sshPath @sshOptions 'nvidia@10.107.60.72' 'bash /home/nvidia/lab26-console-stage/sync_robot_source.sh'
+& $sshPath @sshOptions "nvidia@${robotIp}" 'bash /home/nvidia/lab26-console-stage/sync_robot_source.sh'
 if($LASTEXITCODE -ne 0){throw 'Robot source sync failed; inspect uncommitted robot changes'}
 Write-Host 'Robot Git source repository updated. Running services were not changed.'

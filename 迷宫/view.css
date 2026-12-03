@@ -9,6 +9,7 @@
 #mazeGridLegend, #surfaceLegend { flex-wrap: wrap; gap: 6px 14px; }
 #surfaceLegend[hidden], #surfaceLegend [hidden], #mazeGridLegend[hidden] { display: none; }
 #mazeGridLegend { max-width: calc(100vw - 50px); }
+#mazeGridLegend button { pointer-events: auto; }
 #mazeGridLegend .seen { background: #567a81; }
 #mazeGridLegend .mark { background: #f4a364; }
 #mazeGridLegend .echo { background: #fff1a8; }

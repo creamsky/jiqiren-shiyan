@@ -7,7 +7,7 @@ void require(bool ok,const char* msg) { if(!ok) { std::cerr<<"FAIL: "<<msg<<std:
 // Cast one revolution against finite barriers. Only the first surface of
 // each beam is visible, including at the corner and at the corridor exit.
 void testLaserMaze(bool pocket=false,bool wide=false,bool cones=false,bool junction=false,int variant=0,bool hiddenBase=false,
-                   bool interruptedTurn=false){
+                   bool interruptedTurn=false,bool midTurnShadow=false,bool shortReturns=false,double shadowAngle=1.75){
   using namespace lab26;
   struct Wall {double x,y,dx,dy;};
   std::vector<Wall> walls={{-3,-.85,6,0},{3,-.85,0,4.45},{-3,.85,4.3,0},
@@ -56,6 +56,8 @@ void testLaserMaze(bool pocket=false,bool wide=false,bool cones=false,bool junct
   int occludedTicks=0;
   int firstTurn=-1,stops=0,tick=0;
   double turnX=0.,retreatTime=-1.;
+  bool shadowStarted=false;
+  Pose shadowOrigin{};
   bool slowedTurn=false,blockedTurn=false,blockedReverse=false;
   for(;tick<3500&&!outside();++tick){
     reachedEnd=reachedEnd||p.x>1.85;
@@ -64,6 +66,9 @@ void testLaserMaze(bool pocket=false,bool wide=false,bool cones=false,bool junct
     if(junction&&reachedEnd&&std::abs(p.yaw)>1.4&&occludedTicks<35)++occludedTicks;
     if(tick%5==0){
       hits.clear();rays={};rays.received_at=1+tick*.02;scanPose=p;
+      if(midTurnShadow&&!shadowStarted&&std::abs(p.yaw)>shadowAngle){
+        shadowStarted=true;shadowOrigin=p;
+      }
       for(int degree=0;degree<360;++degree){
         if((degree+tick/5)%7==0)continue;
         const double a=degree*pi/180.,dx=std::cos(p.yaw+a),dy=std::sin(p.yaw+a);
@@ -86,7 +91,9 @@ void testLaserMaze(bool pocket=false,bool wide=false,bool cones=false,bool junct
         // the same location. Backing out moves the lidar clear of that spot.
         const bool missingFlank=interruptedTurn&&firstTurn>=0&&tick-firstTurn<400&&
           p.x>turnX-.13&&((tick-firstTurn)/5)%6>=1&&degree>=60&&degree<115;
-        if(!blind&&!partial&&!missingFlank)rays.add(x,y,0);
+        const bool shadow=shadowStarted&&std::hypot(p.x-shadowOrigin.x,p.y-shadowOrigin.y)<.065&&degree>=60&&degree<100;
+        if(!blind&&!partial&&!missingFlank&&!shadow)rays.add(x,y,0);
+        else if(shadow&&shortReturns)rays.add(.405*std::cos(a),.405*std::sin(a),0.);
         if(nearest<=1.9)hits.push_back({x,y});
       }
     }
@@ -164,7 +171,10 @@ void testLaserMaze(bool pocket=false,bool wide=false,bool cones=false,bool junct
     "Finish dead end turn after a blind interval, return to junction, and take its unexplored arm");
   if(pocket){
     std::cout<<"Pocket reverse distance="<<reversed<<" m, turned="<<turned<<std::endl;
-    if(interruptedTurn){
+    if(midTurnShadow){
+      require(shadowStarted&&outside()&&longestHold<2.5,"Escape an observed dead end when a persistent side shadow starts at 100 degrees");
+      if(shortReturns)require(reversed==0.&&longestHold<.1,"Continue the observed angular braking sweep without a repositioning stop");
+    }else if(interruptedTurn){
       const double escapeTime=firstTurn<0?-1.:(tick-firstTurn)*.02;
       std::cout<<"Interrupted turn: stops="<<stops<<" escape_s="<<escapeTime<<" reverse_start_s="<<retreatTime
         <<" slows_for_distant_hit="<<slowedTurn<<" stops_for_close_hit="<<blockedTurn
@@ -567,6 +577,24 @@ void testRecordedRetreat(){
   require(!blind.step({},{},{&empty,0,0,0},{},{},.02,cmd),"The rear lane must still be observed");
 }
 int main(int argc,char** argv){
+  if(argc==2&&std::string(argv[1])=="--fixed-body"){
+    using namespace lab26;
+    std::vector<ObstaclePoint> walls;
+    for(double x=-1.;x<2.;x+=.04){walls.push_back({x,.285});walls.push_back({x,-.285});}
+    require(mazeSafeCommand(walls,{.15,0.},{.15,0.},0.).v==.15,"Straight braking fits 57 cm aisle");
+    require(!turnFits(walls,pi/2,0.),"Chassis corners intersect aisle during turn");
+    walls.push_back({.355,.265});
+    require(!mazeBrakeClear(walls,{.15,0.},0.),"Obstacle enters braking sweep");
+    return 0;
+  }
+  if(argc==2&&std::string(argv[1])=="--mid-turn-shadow"){
+    testLaserMaze(true,true,false,false,0,false,false,true);return 0;
+  }
+  if(argc==2&&std::string(argv[1])=="--mid-turn-range"){
+    for(double degrees:{90.,100.,120.,135.})
+      testLaserMaze(true,true,false,false,0,false,false,true,true,degrees*lab26::pi/180.);
+    return 0;
+  }
   if(argc==2&&std::string(argv[1])=="--aisle"){testRecordedRetreat();testAisleCenter();return 0;}
   if(argc==2&&std::string(argv[1])=="--interrupted-turn"){
     testLaserMaze(true,true,false,false,0,false,true);return 0;

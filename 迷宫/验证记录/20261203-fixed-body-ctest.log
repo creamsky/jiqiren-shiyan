@@ -1,0 +1,87 @@
+Test project /home/nvidia/robot-migration-20261203/maze-build
+      Start 13: laser_maze
+      Start  7: maze_cones_exit_18
+      Start  6: maze_cones_exit_6
+ 1/41 Test  #6: maze_cones_exit_6 ................   Passed    1.68 sec
+      Start 10: maze_large_exit
+ 2/41 Test  #7: maze_cones_exit_18 ...............   Passed    2.18 sec
+      Start  5: maze_cones_exit_5
+ 3/41 Test  #5: maze_cones_exit_5 ................   Passed    0.83 sec
+      Start 41: maze_scene_2_variant_7
+ 4/41 Test #10: maze_large_exit ..................   Passed    1.40 sec
+      Start 38: maze_scene_2_variant_6
+ 5/41 Test #13: laser_maze .......................   Passed    3.79 sec
+      Start 26: maze_scene_2_variant_2
+ 6/41 Test #41: maze_scene_2_variant_7 ...........   Passed    1.24 sec
+      Start 29: maze_scene_2_variant_3
+ 7/41 Test #38: maze_scene_2_variant_6 ...........   Passed    1.24 sec
+      Start 32: maze_scene_2_variant_4
+ 8/41 Test #26: maze_scene_2_variant_2 ...........   Passed    1.23 sec
+      Start 35: maze_scene_2_variant_5
+ 9/41 Test #32: maze_scene_2_variant_4 ...........   Passed    1.07 sec
+      Start 20: maze_scene_2_variant_0
+10/41 Test #29: maze_scene_2_variant_3 ...........   Passed    1.22 sec
+      Start 23: maze_scene_2_variant_1
+11/41 Test #35: maze_scene_2_variant_5 ...........   Passed    1.05 sec
+      Start  8: maze_cones_exit_24
+12/41 Test #20: maze_scene_2_variant_0 ...........   Passed    1.02 sec
+      Start  4: maze_cones_exit_0
+13/41 Test #23: maze_scene_2_variant_1 ...........   Passed    1.05 sec
+      Start 12: maze_pocket_turn_jitter
+14/41 Test  #8: maze_cones_exit_24 ...............   Passed    0.96 sec
+      Start  9: maze_wall_exit
+15/41 Test #12: maze_pocket_turn_jitter ..........   Passed    0.56 sec
+      Start 17: maze_mid_turn_range
+16/41 Test  #4: maze_cones_exit_0 ................   Passed    0.82 sec
+      Start 11: maze_pocket_turn
+17/41 Test  #9: maze_wall_exit ...................   Passed    0.65 sec
+      Start 21: maze_scene_0_variant_1
+18/41 Test #11: maze_pocket_turn .................   Passed    0.60 sec
+      Start 33: maze_scene_0_variant_5
+19/41 Test #17: maze_mid_turn_range ..............   Passed    0.89 sec
+      Start 27: maze_scene_0_variant_3
+20/41 Test #21: maze_scene_0_variant_1 ...........   Passed    0.69 sec
+      Start 14: maze_cone_aisle_center
+21/41 Test #33: maze_scene_0_variant_5 ...........   Passed    0.62 sec
+      Start 36: maze_scene_0_variant_6
+22/41 Test #27: maze_scene_0_variant_3 ...........   Passed    0.59 sec
+      Start 39: maze_scene_0_variant_7
+23/41 Test #14: maze_cone_aisle_center ...........   Passed    0.57 sec
+      Start 24: maze_scene_0_variant_2
+24/41 Test #36: maze_scene_0_variant_6 ...........   Passed    0.56 sec
+      Start 18: maze_scene_0_variant_0
+25/41 Test #39: maze_scene_0_variant_7 ...........   Passed    0.54 sec
+      Start 30: maze_scene_0_variant_4
+26/41 Test #24: maze_scene_0_variant_2 ...........   Passed    0.61 sec
+      Start 16: maze_mid_turn_shadow
+27/41 Test #18: maze_scene_0_variant_0 ...........   Passed    0.54 sec
+      Start 34: maze_scene_1_variant_5
+28/41 Test #30: maze_scene_0_variant_4 ...........   Passed    0.56 sec
+      Start 37: maze_scene_1_variant_6
+29/41 Test #16: maze_mid_turn_shadow .............   Passed    0.30 sec
+      Start 31: maze_scene_1_variant_4
+30/41 Test #34: maze_scene_1_variant_5 ...........   Passed    0.29 sec
+      Start 40: maze_scene_1_variant_7
+31/41 Test #37: maze_scene_1_variant_6 ...........   Passed    0.36 sec
+      Start 28: maze_scene_1_variant_3
+32/41 Test #31: maze_scene_1_variant_4 ...........   Passed    0.32 sec
+      Start 22: maze_scene_1_variant_1
+33/41 Test #40: maze_scene_1_variant_7 ...........   Passed    0.34 sec
+      Start 25: maze_scene_1_variant_2
+34/41 Test #28: maze_scene_1_variant_3 ...........   Passed    0.31 sec
+      Start 19: maze_scene_1_variant_0
+35/41 Test #22: maze_scene_1_variant_1 ...........   Passed    0.29 sec
+      Start 15: maze_interrupted_turn
+36/41 Test #25: maze_scene_1_variant_2 ...........   Passed    0.31 sec
+      Start  1: maze_fixed_body_aisle
+37/41 Test  #1: maze_fixed_body_aisle ............   Passed    0.00 sec
+      Start  2: maze_fixed_body_wall_exit
+38/41 Test #19: maze_scene_1_variant_0 ...........   Passed    0.27 sec
+      Start  3: maze_fixed_body_dead_end
+39/41 Test #15: maze_interrupted_turn ............   Passed    0.21 sec
+40/41 Test  #3: maze_fixed_body_dead_end .........   Passed    0.61 sec
+41/41 Test  #2: maze_fixed_body_wall_exit ........   Passed    0.99 sec
+
+100% tests passed, 0 tests failed out of 41
+
+Total Test time (real) =  11.51 sec

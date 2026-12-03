@@ -1,0 +1,12 @@
+seed 0 walls exit path_m 36.3013 visited 25 max_hold_s 0.36 first_exit_s 3.08 first_reversals 0 pose 12.584,1.66023,5.68969 state roam_frontier
+seed 5 walls exit path_m 39.9486 visited 25 max_hold_s 0.12 first_exit_s 2.84 first_reversals 0 pose 12.5856,2.31596,6.5982 state roam_frontier
+seed 6 walls exit path_m 46.4804 visited 26 max_hold_s 0.12 first_exit_s 6.72 first_reversals 0 pose 12.584,4.77638,-6.37251 state roam_frontier
+seed 12 walls exit path_m 23.716 visited 17 max_hold_s 0.24 first_exit_s 6.72 first_reversals 0 pose 12.5774,4.87008,0.471513 state roam_turn
+seed 18 walls exit path_m 15.34 visited 13 max_hold_s 0.08 first_exit_s 9.64 first_reversals 0 pose 12.5819,7.42192,6.28116 state roam_forward
+seed 24 walls exit path_m 25.3884 visited 21 max_hold_s 0.24 first_exit_s 3.08 first_reversals 0 pose 12.5767,7.45074,0.0299989 state roam_forward
+seed 0 cones exit path_m 25.6168 visited 21 max_hold_s 0.16 first_exit_s 3.08 first_reversals 0 pose 12.5865,2.02897,0.000820992 state roam_forward
+seed 5 cones exit path_m 25.6883 visited 19 max_hold_s 0.12 first_exit_s 2.84 first_reversals 0 pose 12.5867,2.29642,6.56736 state roam_frontier
+seed 6 cones exit path_m 48.4213 visited 26 max_hold_s 0.12 first_exit_s 7.16 first_reversals 0 pose 12.5824,4.42841,-0.291491 state roam_frontier
+seed 12 cones exit path_m 23.4025 visited 17 max_hold_s 0.16 first_exit_s 6.64 first_reversals 0 pose 12.5776,4.87572,0.308995 state roam_frontier
+seed 18 cones exit path_m 15.5309 visited 13 max_hold_s 0.04 first_exit_s 9.64 first_reversals 0 pose 12.5809,7.43719,6.29338 state roam_forward
+seed 24 cones exit path_m 40.1839 visited 26 max_hold_s 0.24 first_exit_s 3.08 first_reversals 0 pose 12.584,7.34191,0.0310547 state roam_turn

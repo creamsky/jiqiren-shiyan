@@ -312,7 +312,7 @@ class Experiment {
   std::string onboard_id,onboard_experiment;
   lab26::GapRoam gap_roam;
   bool gap_roaming=false;
-  double maze_extension=.18;
+  double maze_extension=0.;
   void bindRosIO(){
     pose_sub.shutdown();cloud_sub.shutdown();world_cloud_sub.shutdown();
     cmd_pub.shutdown();status_pub.shutdown();obstacle_pub.shutdown();clearing_pub.shutdown();maze_obstacle_pub.shutdown();global_route.reset();
@@ -446,7 +446,7 @@ class Experiment {
       auto cfg=motion->cfg;cfg.figure_eight=c.rfind("start8 ",0)==0;cfg.avoidance=c=="start3"||roam;
       if(roam){
         std::istringstream input(c);std::string verb,extra;double extension;
-        if(!(input>>verb>>extension)||(input>>extra)||!std::isfinite(extension)||extension<.02||extension>.60||manualBlocked(t))return;
+        if(!(input>>verb>>extension)||(input>>extra)||!std::isfinite(extension)||extension<0.||extension>.60||manualBlocked(t))return;
         maze_extension=extension;
       }
       cfg.xy_goal=maze||c.rfind("startxy ",0)==0;
@@ -461,7 +461,7 @@ class Experiment {
           double extension;
           if(!(input>>generation>>leg>>extension)||generation!=map_generation||!use_global_route||
              leg.empty()||leg.size()>40||leg.find_first_not_of("0123456789abcdef-")!=std::string::npos||
-             !std::isfinite(extension)||extension<.02||extension>.60||
+             !std::isfinite(extension)||extension<0.||extension>.60||
              std::hypot(cfg.goal_x-pose.x,cfg.goal_y-pose.y)>2.05)return;
           if(input>>extra)return;
           maze_extension=extension;

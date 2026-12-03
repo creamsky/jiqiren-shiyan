@@ -10,11 +10,26 @@ inline bool mazeExtensionFits(Pose pose,ObstaclePoint previous,ObstaclePoint nex
     ax*bx+ay*by>=old_range*range*std::cos(.32)&&
     bx*std::cos(pose.yaw)+by*std::sin(pose.yaw)>=range*std::cos(.38);
 }
-// Each return bounds a possible unseen base extending beyond the visible cone.
+// Check the swept footprint through braking, using the measured returns.
 inline bool mazeBrakeClear(const std::vector<ObstaclePoint>& scan, Command velocity, double extension) {
   const double reaction = .25, dt = .08;
   const double time = reaction + std::max(std::abs(velocity.v)/.20, std::abs(velocity.w)/.60);
   const double body_radius = std::hypot(body_half_length+body_length_margin, body_half_width+body_width_margin);
+  if(velocity.w==0.){
+    // With fixed heading, the sweep is a rectangle elongated only along travel.
+    double travel=0.;
+    for(double t=0.;t<=time+dt;t+=dt){
+      travel+=velocity.v*dt;
+      if(t>=reaction)velocity.v=std::copysign(std::max(0.,std::abs(velocity.v)-.20*dt),velocity.v);
+    }
+    for(const auto& p:scan){
+      const double dx=std::max({0.,p.x-std::max(0.,travel)-body_half_length-body_length_margin,
+                                   std::min(0.,travel)-p.x-body_half_length-body_length_margin});
+      const double dy=std::max(0.,std::abs(p.y)-body_half_width-body_width_margin);
+      if(dx*dx+dy*dy<=extension*extension)return false;
+    }
+    return true;
+  }
   const double pad = extension + dt*(std::abs(velocity.v)+body_radius*std::abs(velocity.w));
   const double range = body_radius + pad + std::abs(velocity.v)*time;
   double x=0., y=0., yaw=0.;

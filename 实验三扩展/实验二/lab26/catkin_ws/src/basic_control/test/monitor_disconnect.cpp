@@ -31,11 +31,34 @@ int main(int argc,char** argv){
   };
   int fd=openPeer();if(fd<0)return 3;
   for(int i=0;i<90;i++)tick();
+  const auto sendLine=[&](const std::string& line){
+    return ::send(fd,line.data(),line.size(),MSG_NOSIGNAL)==ssize_t(line.size());
+  };
+  bool checkMapped=false;nh.param("/disconnect_vehicle/xy_use_dwa",checkMapped,false);
+  if(checkMapped){
+    std::string generation;
+    if(!nh.getParam("/lab26/map_generation",generation)||generation.empty())return 9;
+    const std::string leg="aaaaaaaa-1234-1234-1234-123456789abc";
+    if(!sendLine("heartbeat\nstartmaze 1.0 0.0 camera_init "+generation+" "+leg+" 0\n"))return 9;
+    std::string response;char data[32768];
+    for(int i=0;i<80&&response.find(leg)==std::string::npos;i++){
+      tick();auto n=recv(fd,data,sizeof(data),MSG_DONTWAIT);if(n>0)response.append(data,n);
+    }
+    if(response.find(leg)==std::string::npos||!sendLine("stop\n"))return 9;
+    for(int i=0;i<20;i++)tick();
+    std::cout<<"PASS: mapped goal acknowledged by vehicle parser\n";
+  }
   const std::string id="12345678-1234-1234-1234-123456789abc";
-  const std::string start="heartbeat\nonboard "+id+" startroam 0.18\n";
+  const std::string start="heartbeat\nonboard "+id+" startroam 0\n";
   if(::send(fd,start.data(),start.size(),MSG_NOSIGNAL)!=ssize_t(start.size()))return 4;
   for(int i=0;i<150&&v<=.02;i++)tick();
   if(v<=.02){std::cerr<<"Dry-run task did not move\n";return 5;}
+  if(!sendLine("pause\n"))return 10;
+  for(int i=0;i<35;i++)tick();
+  if(std::abs(v)>.001||!sendLine("heartbeat\nresume\n"))return 10;
+  for(int i=0;i<100&&v<=.02;i++)tick();
+  if(v<=.02)return 10;
+  std::cout<<"PASS: native roam started, paused and resumed\n";
   ::close(fd);
   const double startTime=ros::WallTime::now().toSec();double moving=0.;
   while(ros::WallTime::now().toSec()-startTime<13.){tick();if(v>.02)moving=ros::WallTime::now().toSec()-startTime;}

@@ -43,7 +43,10 @@ test('maze adds map controls inside the original console and keeps the same scen
     assert.equal(d.querySelector('#cloudCanvas').nextElementSibling.id,'mazeAtlas');
     assert.equal(d.querySelector('#mazeGoals'),null);
     w.MazeView.status({},true,true);
-    assert.equal(d.querySelector('[data-command="start"]').textContent,'准备漫游');
+    assert.equal(d.querySelector('[data-command="start"]').textContent,'准备导航');
+    w.MazeView.status({task:{experiment:'maze',phase:'running',log:'正在选择通道'},status:{paused:true}},true,true);
+    assert.equal(d.querySelector('#progress').textContent,'正在选择通道');
+    assert.equal(d.querySelector('#paused').textContent,'停车规划中');
     assert.equal(d.querySelector('#mazePick'),null);
     assert.ok(d.querySelector('.view-dock #viewTop'));assert.ok(d.querySelector('.view-dock #view3d'));
     d.querySelector('#sceneMapTabs [data-surface="map"]').click();assert.equal(scene.dataset.surface,'map');
@@ -52,7 +55,8 @@ test('maze adds map controls inside the original console and keeps the same scen
     assert.ok(!d.querySelector('#mazeAtlas').hidden);
     d.querySelector('#sceneMapTabs [data-surface="live"]').click();assert.equal(scene.dataset.surface,'live');
     assert.ok(d.querySelector('#mazeAtlas').hidden);assert.equal(scene.querySelector('h1').textContent,'实时点云');
-    assert.deepEqual(Object.keys(w.MazeView.options()),['mode']);assert.equal(w.MazeView.options().mode,'roam');
+    assert.equal(w.MazeView.options().mode,'roam');
+    assert.equal(w.MazeView.options().mapId,undefined);
     exp.value='lab3-xy';exp.dispatchEvent(new w.Event('change'));
     assert.ok(d.querySelector('#sceneMapTabs [data-surface="grid"]').hidden);
     assert.equal(scene.dataset.surface,'live');

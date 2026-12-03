@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([switch]$Check, [switch]$RealRobot)
+param([switch]$Check, [switch]$RealRobot=$true)
 $ErrorActionPreference='Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $arguments=@()

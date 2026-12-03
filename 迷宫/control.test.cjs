@@ -12,7 +12,7 @@ async function until(read,limit=3500){
 }
 
 test('maze HTTP flow fences preparation, goals, roaming, and map resets by lease and map ID',async()=>{
-  let peer,accept,stamp=10,generation='round-1',streaming=false,remotePreparations=0;
+  let peer,accept,stamp=10,generation='round-1',streaming=false,dropPlannerFrames=false,remotePreparations=0;
   const commands=[],pose=[.05,.05,0];
   const baseStatus={stage:'FAULT',reason:'Operator stop',mode:'auto',paused:true,v:0,w:0,feedback_v:0,feedback_w:0,
     sensors_ready:true,feedback_fresh:true,dwa_ready:true,chassis_mode:1,chassis_errors:0,remote_switch:2,
@@ -31,14 +31,14 @@ test('maze HTTP flow fences preparation, goals, roaming, and map resets by lease
   const probe=net.createServer();await listen(probe);const port=probe.address().port;
   await new Promise(resolve=>probe.close(resolve));
   const app=createConsole({port,tcpPort:robot.address().port,leaseMs:20000,sshRunner:async()=>{remotePreparations++;return 0;},
-    lidarReaderFactory:fn=>{accept=fn;return {start(mode){streaming=mode==='maze';},stop(){streaming=false;}};}});
+    lidarReaderFactory:fn=>{accept=fn;return {start(mode){streaming=['maze','planner'].includes(mode);},stop(){streaming=false;}};}});
   const timer=setInterval(()=>{
     if(!peer||peer.destroyed)return;
     stamp+=.06;
     peer.write(JSON.stringify({...baseStatus,map_generation:generation})+'\n'+
       JSON.stringify({type:'pose',pose,position:[.05,.05,0],quaternion:[0,0,0,1],frame:'camera_init',stamp})+'\n'+
       JSON.stringify({type:'cloud',registered:true,frame:'camera_init',stamp,points:[[1.05,.05,.25],[2.05,.05,.6]]})+'\n');
-    if(streaming)accept({generation,frame:'camera_init',stamp:stamp-.06,pose,rays,marks:[],lidarOffset:[0,0,.28]});
+    if(streaming&&!dropPlannerFrames)accept({generation,frame:'camera_init',stamp:stamp-.06,pose,rays,marks:[],lidarOffset:[0,0,.28]});
   },60);
   const base='http://127.0.0.1:'+port;
   const get=async url=>(await fetch(base+url)).json();
@@ -96,7 +96,15 @@ test('maze HTTP flow fences preparation, goals, roaming, and map resets by lease
     assert.equal((await nextStart('run',firstRound,{mapId:initial.id})).code,409);
     assert.equal((await nextStart('run',second.task.prepareId,{mapId:initial.id,mode:'roam',hint:[8,0]})).code,200);
     await until(()=>commands.some(c=>c.startsWith('startmaze ')));
+    const firstGoal=commands.findIndex(c=>c.startsWith('startmaze '));
+    await until(()=>commands.slice(firstGoal+1).filter(c=>c==='heartbeat').length>=5);
     const running=await get('/api/maze');assert.equal(running.mode,'roam');assert.ok(running.hint[0]>8);
+    dropPlannerFrames=true;
+    await until(async()=>!(await get('/api/maze')).healthy&&commands.at(-1)==='stop');
+    const afterStop=commands.length;
+    dropPlannerFrames=false;
+    await until(()=>commands.slice(afterStop).some(c=>c.startsWith('startmaze ')));
+    assert.equal((await get('/api/status')).task.phase,'running');
     assert.equal((await post('/api/command',{command:'manual'})).code,409);
     generation='round-2';
     await until(async()=>(await get('/api/status')).task.phase==='failed');
@@ -113,12 +121,18 @@ test('maze HTTP flow fences preparation, goals, roaming, and map resets by lease
     assert.ok(!commands.some(c=>c.startsWith('startroam ')));
     Object.assign(baseStatus,{chassis_mode:1,remote_switch:2,control_permitted:true,onboard_protocol:1});
     await until(async()=>!(await get('/api/status')).startBlockReason);
-    assert.equal((await nextStart('run',observe.task.prepareId,{mode:'roam'})).code,200);
+    // An already open browser can still send the previous explore + mapId payload.
+    const blankMap=await get('/api/maze');
+    assert.equal((await nextStart('run',observe.task.prepareId,{mode:'explore',mapId:blankMap.id})).code,200);
     await until(()=>commands.some(c=>c.startsWith('onboard '+observe.task.prepareId+' startroam ')));
     Object.assign(baseStatus,{stage:'DRIVING',paused:false,roaming:true,onboard_id:observe.task.prepareId,onboard_experiment:'maze'});
     await until(async()=>!(await get('/api/status')).task.awaitingActive);
     assert.equal((await get('/api/status')).task.phase,'running');
     const sentAt=commands.length;
+    dropPlannerFrames=true;
+    await until(async()=>{const map=await get('/api/maze');return map.ageMs>=1000;});
+    assert.equal((await get('/api/status')).task.phase,'running');
+    assert.ok(!commands.slice(sentAt).some(c=>c==='stop'||c.startsWith('startmaze ')));
     assert.equal((await post('/api/room',{action:'release'})).code,200);
     const previousPeer=peer;peer.destroy();
     await until(async()=>!(await get('/api/status')).connected);

@@ -1,0 +1,3 @@
+PASS: mapped goal acknowledged by vehicle parser
+PASS: native roam started, paused and resumed
+PASS: 13 s disconnected, positive dry-run motion, same task on reconnect, explicit stop confirmed

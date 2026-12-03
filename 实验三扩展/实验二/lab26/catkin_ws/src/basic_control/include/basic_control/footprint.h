@@ -11,7 +11,11 @@ constexpr double avoidance_reaction_time=0.2;
 constexpr double avoidance_linear_deceleration=0.2;
 // Assignment Figure 4.1: 650 x 550 mm, with the lidar centered on the body.
 constexpr double body_half_length=0.325,body_half_width=0.275;
+#ifdef SCOUT_MAZE_EXACT_FOOTPRINT
+constexpr double body_length_margin=0.,body_width_margin=0.;
+#else
 constexpr double body_length_margin=0.01,body_width_margin=0.015;
+#endif
 struct ObstaclePoint { double x,y; bool remembered=false; };
 // Each endpoint is clipped to the part of a real ray lying within 10 cm
 // of the lidar plane. These observations describe coverage, not obstacles.

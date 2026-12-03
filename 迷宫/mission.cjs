@@ -15,7 +15,7 @@ function advance(search,budget=10){
 }
 
 class MazeMission {
-  constructor(map,send){this.map=map;this.send=send;this.run=null;}
+  constructor(map,send,record=()=>{}){this.map=map;this.send=send;this.record=record;this.run=null;}
   start(task,ownerAlive,now=Date.now(),previousFault=''){
     const mode=task.options?.mode||'explore';
     if(!['explore','roam'].includes(mode))throw Error('未知迷宫策略');
@@ -24,7 +24,13 @@ class MazeMission {
     this.map.leg=null;this.map.route=[];
     this.say('正在选择通往出口或未知区域的通道');
   }
-  say(note){this.map.note=note;if(this.run)this.run.task.log=note;}
+  say(note){
+    this.map.note=note;
+    if(this.run){
+      if(this.run.task.log!==note)this.record('decision',note);
+      this.run.task.log=note;
+    }
+  }
   end(phase,note){
     if(this.run)this.run.task.phase=phase;
     this.say(note);this.run=null;this.map.leg=null;this.map.route=[];
@@ -33,7 +39,7 @@ class MazeMission {
     const r=this.run;
     if(!r)return;
     if(avoid)this.map.avoid(r.leg?.goal,now);
-    this.send('stop');r.needsStop=true;r.stopAt=now;r.leg=null;r.search=null;r.nextPlan=now+250;
+    this.send('stop');r.needsStop=true;r.stopAt=now;r.leg=null;r.search=null;r.maneuver=null;r.nextPlan=now+250;
     this.map.leg=null;this.map.route=[];
   }
   pause(now=Date.now()){
@@ -77,7 +83,21 @@ class MazeMission {
       return;
     }
     if(r.paused)return;
+    if(m.outside?.(m.pose)){
+      if(ctx.stopped)this.end('completed','车身已完全越过场地边界，底盘已停稳');
+      else this.stopLeg(now);
+      return;
+    }
     if(s.stage==='FAULT'&&s.reason!=='Operator stop'&&s.reason!==r.previousFault){this.fail('实车故障停车 · '+s.reason);return;}
+    if(r.maneuver){
+      const {pose,target,since}=r.maneuver;
+      if(!s.roaming&&now-since>2500){this.fail('车端未确认迷宫腾位');return;}
+      const unsafe=(s.v||s.w)&&!m.brakingClear(s.v,s.w)||(s.feedback_v||s.feedback_w)&&!m.brakingClear(s.feedback_v,s.feedback_w);
+      if(unsafe||now-since>14000||distance(pose,m.pose)>.50||m.segmentClear(target)){
+        this.stopLeg(now);this.say('正在停稳，重新计算通往出口的路线');
+      }
+      return;
+    }
     if(r.leg){
       const leg=r.leg;
       if(s.maze_leg!==leg.id || ctx.statusAt<=leg.sent){
@@ -136,7 +156,15 @@ class MazeMission {
     if(!step.done)return;
     r.search=null;r.nextPlan=now+1200;
     const goal=step.value;this.say(m.note);
-    if(!goal||!r.ownerAlive())return;
+    if(!r.ownerAlive())return;
+    if(!goal){
+      if(r.mode==='explore'&&m.turnCandidate&&s.gap_roam===true&&now>=(r.retryManeuverAt||0)){
+        if(!this.send('startroam '+BASE_EXTENSION)){this.fail('车端未收到腾位请求');return;}
+        r.maneuver={pose:m.pose.slice(),target:m.turnCandidate.slice(),since:now};
+        r.retryManeuverAt=now+16000;this.say('返回通道位于车后，车端正在复核转身和倒车空间');
+      }
+      return;
+    }
     const id=randomUUID();
     if(!this.send(['startmaze',goal[0].toFixed(3),goal[1].toFixed(3),m.frame,m.generation,id,BASE_EXTENSION].join(' '))){
       this.fail('发送迷宫子目标失败');return;

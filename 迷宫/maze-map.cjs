@@ -3,9 +3,9 @@ const {randomUUID}=require('node:crypto');
 
 const CELL=0.10, TILE=32;
 const {baseExtensionM:BASE_EXTENSION}=require('./calibration.json');
-if(!Number.isFinite(BASE_EXTENSION)||BASE_EXTENSION<.02||BASE_EXTENSION>.60)
-  throw Error('桩桶单侧外扩必须在 0.02–0.60 m 范围内');
-const HALF_WIDTH=0.275+0.015, HALF_LENGTH=0.325+0.01;
+if(!Number.isFinite(BASE_EXTENSION)||BASE_EXTENSION<0||BASE_EXTENSION>.60)
+  throw Error('桩桶单侧外扩必须在 0–0.60 m 范围内');
+const HALF_WIDTH=0.275, HALF_LENGTH=0.325;
 const key=(x,y)=>x+','+y;
 const index=v=>Math.floor(v/CELL);
 const center=i=>(i+0.5)*CELL;
@@ -19,12 +19,58 @@ for(let y=-radius;y<=radius;y++)for(let x=-radius;x<=radius;x++){
 }
 neighbors.sort((a,b)=>a.cm-b.cm);
 
+const cross=(a,b,x,y)=>(b[0]-a[0])*(y-a[1])-(b[1]-a[1])*(x-a[0]);
+function includeReturn(hull,x,y){
+  if(hull.some(p=>p[0]===x&&p[1]===y))return hull;
+  if(hull.length>=3&&hull.every((p,i)=>cross(p,hull[(i+1)%hull.length],x,y)>=0))return hull;
+  const points=[...hull,[x,y]].sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  function chain(sequence){
+    const side=[];
+    for(const p of sequence){
+      while(side.length>=2&&cross(side.at(-2),side.at(-1),...p)<=0)side.pop();
+      side.push(p);
+    }
+    side.pop();return side;
+  }
+  return chain(points).concat(chain(points.reverse()));
+}
+function diskHits(hull,x,y,r){
+  let inside=hull.length>=3;
+  for(let i=0;i<hull.length;i++){
+    const p=hull[i],q=hull[(i+1)%hull.length],dx=q[0]-p[0],dy=q[1]-p[1];
+    if(cross(p,q,x,y)<0)inside=false;
+    const t=Math.max(0,Math.min(1,((x-p[0])*dx+(y-p[1])*dy)/(dx*dx+dy*dy||1)));
+    if((p[0]+t*dx-x)**2+(p[1]+t*dy-y)**2<=r*r)return true;
+  }
+  return inside;
+}
+function rectangleHits(hull,x,y,c,s,l,w){
+  // Test the axes of both convex shapes. An oblique wall stays a line
+  // segment when several returns on that wall share a map cell.
+  const separate=(nx,ny)=>{
+    const radius=l*Math.abs(nx*c+ny*s)+w*Math.abs(ny*c-nx*s);
+    let lo=Infinity,hi=-Infinity;
+    for(const p of hull){
+      const z=nx*(p[0]-x)+ny*(p[1]-y);
+      lo=Math.min(lo,z);hi=Math.max(hi,z);
+    }
+    return lo>radius||hi< -radius;
+  };
+  if(separate(c,s)||separate(-s,c))return false;
+  for(let i=0;i<hull.length;i++){
+    const p=hull[i],q=hull[(i+1)%hull.length];
+    if(separate(q[1]-p[1],p[0]-q[0]))return false;
+  }
+  return true;
+}
+
 class MazeMap {
   constructor(){this.reset();}
   reset(){
     this.id=randomUUID();this.generation='';this.frame='';this.tiles=new Map();
     this.version=0;this.pose=null;this.origin=null;this.stamp=0;this.at=0;this.coverage=null;
     this.trail=[];this.visits=new Map();this.lastVisit='';this.hint=null;this.exit=null;
+    this.bounds=null;
     this.blocked=new Map();this.leg=null;this.route=[];this.note='等待配准雷达与定位';
     this.evidence=new Map();this.retired=0;this.nearReturns=[];
   }
@@ -40,12 +86,18 @@ class MazeMap {
   offset(x,y){return (x&(TILE-1))+(y&(TILE-1))*TILE;}
   value(x,y){return this.tile(x,y)?.data[this.offset(x,y)]||0;}
   clearance(x,y){return (this.tile(x,y)?.distance[this.offset(x,y)]??255)/100;}
-  mark(x,y,state){
+  mark(x,y,state,wx=center(x),wy=center(y)){
     const tile=this.tile(x,y,true),i=this.offset(x,y);
     if(state===2){
       const id=key(x,y),seen=this.evidence.get(id);
-      if(!seen)this.evidence.set(id,{hit:this.version,hits:1,first:this.stamp,last:this.stamp,miss:0,lastMiss:-1,levels:new Map()});
-      else if(seen.hit!==this.version){seen.hit=this.version;seen.hits++;seen.last=this.stamp;seen.miss=0;}
+      if(!seen)this.evidence.set(id,{hit:this.version,hits:1,first:this.stamp,last:this.stamp,miss:0,lastMiss:-1,levels:new Map(),
+        left:wx,right:wx,bottom:wy,top:wy,hull:[[wx,wy]]});
+      else{
+        seen.hull=includeReturn(seen.hull,wx,wy);
+        seen.left=Math.min(seen.left,wx);seen.right=Math.max(seen.right,wx);
+        seen.bottom=Math.min(seen.bottom,wy);seen.top=Math.max(seen.top,wy);
+        if(seen.hit!==this.version){seen.hit=this.version;seen.hits++;seen.last=this.stamp;seen.miss=0;}
+      }
     }
     if(tile.data[i]>=state)return;
     tile.data[i]=state;tile.revision=this.version;
@@ -140,9 +192,13 @@ class MazeMap {
     // occupied cell when the chassis tilts or the sensor origin is offset.
     const calibrated=scan.coverage==='full'&&heights.length>0&&
       Array.isArray(scan.lidarOffset)&&scan.lidarOffset.length===3&&scan.lidarOffset.every(Number.isFinite);
-    if(!calibrated)for(const p of marks)this.mark(...project(p),2);
+    if(!calibrated)for(const [mx,my] of marks){
+      const wx=px+c*mx-s*my,wy=py+s*mx+c*my;
+      this.mark(index(wx),index(wy),2,wx,wy);
+    }
     for(const p of heights){
-      const x=index(rayOrigin[0]+c*p[0]-s*p[1]),y=index(rayOrigin[1]+s*p[0]+c*p[1]);this.mark(x,y,2);
+      const wx=rayOrigin[0]+c*p[0]-s*p[1],wy=rayOrigin[1]+s*p[0]+c*p[1];
+      const x=index(wx),y=index(wy);this.mark(x,y,2,wx,wy);
       const h=scan.sensorZ+p[2],levels=this.evidence.get(key(x,y)).levels;
       levels.set(Math.floor(h/.08),{z:h,misses:0,frame:this.version});
     }
@@ -159,30 +215,52 @@ class MazeMap {
     return true;
   }
   visitKey(x,y){return key(Math.floor(x/.65),Math.floor(y/.65));}
-  goals({kind,x,y,id}){
+  goals({kind,x,y,id,x2,y2}){
     if(!this.origin||id!==this.id)throw Error('地图已更新，请在当前地图重新指定');
     if(!Number.isFinite(x)||!Number.isFinite(y)||Math.max(Math.abs(x),Math.abs(y))>10000)throw Error('请输入有效的米制坐标');
-    if(kind==='hint'){
+    if(kind==='bounds'){
+      if(![x2,y2].every(v=>Number.isFinite(v)&&Math.abs(v)<=10000))throw Error('请选择场地的两个对角');
+      const b=[Math.min(x,x2),Math.min(y,y2),Math.max(x,x2),Math.max(y,y2)];
+      const [px,py]=this.pose;
+      if(b[2]-b[0]<1||b[3]-b[1]<1||px<=b[0]||px>=b[2]||py<=b[1]||py>=b[3])throw Error('场地边界须包住机器人，长宽均须大于一米');
+      this.bounds=b;this.exit=null;
+    }else if(kind==='hint'){
       const [px,py,a]=this.origin;
       this.hint=[px+x*Math.cos(a)-y*Math.sin(a),py+x*Math.sin(a)+y*Math.cos(a)];
     }else if(kind==='exit'){
-      if(!this.walkable(index(x),index(y)))throw Error('请在已观测且有车身净距的出口内侧选点');
+      if(!this.walkable(index(x),index(y),x,y))throw Error('请在已观测且有车身净距的出口内侧选点');
       this.exit=[x,y];
     }else throw Error('未知目标类型');
     this.blocked.clear();
   }
-  walkable(x,y){return this.value(x,y)===1&&this.clearance(x,y)>HALF_WIDTH+BASE_EXTENSION+CELL*Math.SQRT1_2;}
+  walkable(ix,iy,x=center(ix),y=center(iy)){
+    if(this.value(ix,iy)!==1)return false;
+    const reach=HALF_WIDTH+BASE_EXTENSION;
+    if(this.clearance(ix,iy)>reach+CELL*Math.SQRT2+.005)return true;
+    for(let j=index(y-reach);j<=index(y+reach);j++)for(let i=index(x-reach);i<=index(x+reach);i++){
+      if(this.value(i,j)!==2)continue;
+      const b=this.evidence.get(key(i,j));
+      const dx=Math.max(b.left-x,x-b.right,0),dy=Math.max(b.bottom-y,y-b.top,0);
+      if(dx*dx+dy*dy<=reach*reach&&diskHits(b.hull,x,y,reach))return false;
+    }
+    return true;
+  }
+  outside(point){
+    if(!this.bounds||this.exit||!point)return false;
+    const [x,y]=point,[left,bottom,right,top]=this.bounds;
+    return Math.max(left-x,bottom-y,x-right,y-top)>Math.hypot(HALF_LENGTH,HALF_WIDTH)+CELL;
+  }
   footprintClear(x,y,a){
-    const c=Math.cos(a),s=Math.sin(a),pad=BASE_EXTENSION+CELL*Math.SQRT1_2;
-    const range=Math.ceil((Math.hypot(HALF_WIDTH,HALF_LENGTH)+pad)/CELL);
-    const ix=index(x),iy=index(y);
-    if(this.clearance(ix,iy)>Math.hypot(HALF_WIDTH,HALF_LENGTH)+pad+CELL*Math.SQRT1_2)return true;
-    for(let j=-range;j<=range;j++)for(let i=-range;i<=range;i++){
-      if(this.value(ix+i,iy+j)!==2)continue;
-      const dx=center(ix+i)-x,dy=center(iy+j)-y;
-      const u=Math.max(0,Math.abs(c*dx+s*dy)-HALF_LENGTH);
-      const v=Math.max(0,Math.abs(-s*dx+c*dy)-HALF_WIDTH);
-      if(Math.hypot(u,v)<=pad)return false;
+    const c=Math.cos(a),s=Math.sin(a),ac=Math.abs(c),as=Math.abs(s);
+    const l=HALF_LENGTH+BASE_EXTENSION,w=HALF_WIDTH+BASE_EXTENSION;
+    if(this.clearance(index(x),index(y))>Math.hypot(l,w)+CELL*Math.SQRT2+.005)return true;
+    const ex=l*ac+w*as,ey=l*as+w*ac;
+    // Separating axes of the chassis and the measured extents within each cell.
+    for(let j=index(y-ey);j<=index(y+ey);j++)for(let i=index(x-ex);i<=index(x+ex);i++){
+      if(this.value(i,j)!==2)continue;
+      const b=this.evidence.get(key(i,j));
+      if(b.left>x+ex||b.right<x-ex||b.bottom>y+ey||b.top<y-ey)continue;
+      if(rectangleHits(b.hull,x,y,c,s,l,w))return false;
     }
     return true;
   }
@@ -193,7 +271,9 @@ class MazeMap {
       const u=(2*i/stepsX-1)*HALF_LENGTH,v=(2*j/stepsY-1)*HALF_WIDTH;
       const wx=x+c*u-s*v,wy=y+s*u+c*v,dx=wx-px,dy=wy-py;
       if(Math.abs(pc*dx+ps*dy)<=HALF_LENGTH&&Math.abs(-ps*dx+pc*dy)<=HALF_WIDTH)continue;
-      if(this.value(index(wx),index(wy))!==1)return false;
+      // Occupied cells have also been observed. footprintClear separately
+      // checks whether their measured returns actually intersect the chassis.
+      if(!this.value(index(wx),index(wy)))return false;
     }
     return true;
   }
@@ -226,14 +306,31 @@ class MazeMap {
   }
   avoid(point,now){if(point)this.blocked.set(this.visitKey(...point),now+30000);}
   *search(now=Date.now()){
-    this.leg=null;this.route=[];
+    this.leg=null;this.route=[];this.turnCandidate=null;
     if(!this.pose)return null;
     if(!this.footprintClear(...this.pose)){
-      this.note='车身周围的回波进入估计底座范围，正在复核净距';
+      this.note='已测障碍与当前位置的车身轮廓相交';
       return null;
     }
     const start=[index(this.pose[0]),index(this.pose[1])];
+    // Keep the real lateral position when sampling a straight narrow aisle.
+    const [startX,startY]=this.pose;
+    const point=(i,j)=>[startX+(i-start[0])*CELL,startY+(j-start[1])*CELL];
+    const passable=new Map();
+    const fits=(i,j)=>{
+      const id=key(i,j);
+      if(!passable.has(id))passable.set(id,this.walkable(i,j,...point(i,j)));
+      return passable.get(id);
+    };
     const target=this.exit||this.hint;
+    // A visible exit may lie along an aisle too narrow for any sequence of
+    // horizontal, vertical or diagonal grid links. Test its true bearing first.
+    if(this.exit&&distance(this.pose,this.exit)<=2){
+      const goal=this.exit.slice();
+      if((this.blocked.get(this.visitKey(...goal))||0)<=now&&this.segmentClear(goal)){
+        this.leg=goal;this.route=[this.pose.slice(0,2),goal];this.note='沿已观测直达通道驶向指定出口';return goal;
+      }
+    }
     const queue=[{x:start[0],y:start[1],parent:-1,d:0}],seen=new Set([key(...start)]);
     const frontiers=new Map(),viewpoints=new Map();let finalIndex=-1;
     const startBucket=this.visitKey(...this.pose);
@@ -242,8 +339,9 @@ class MazeMap {
     };
     for(let i=0;i<queue.length;i++){
       if(i&&i%256===0)yield;
-      const {x,y,d}=queue[i],p=[center(x),center(y)],k=this.visitKey(...p);
+      const {x,y,d}=queue[i],p=point(x,y),k=this.visitKey(...p);
       if(i&&this.exit&&x===index(this.exit[0])&&y===index(this.exit[1])){finalIndex=i;break;}
+      if(i&&this.outside(p)){finalIndex=i;break;}
       if(i&&d>=.55&&(this.blocked.get(k)||0)<=now&&
           directions.some(([dx,dy])=>!this.value(x+3*dx,y+3*dy))){
         const bias=target?(distance(this.pose,target)-distance(p,target))*.75:0;
@@ -253,9 +351,9 @@ class MazeMap {
       }
       for(const [dx,dy] of directions){
         const nx=x+dx,ny=y+dy,id=key(nx,ny);
-        if(seen.has(id)||!this.walkable(nx,ny))continue;
-        if(dx&&dy&&(!this.walkable(x+dx,y)||!this.walkable(x,y+dy)))continue;
-        const bucket=this.visitKey(center(nx),center(ny));
+        if(seen.has(id)||!fits(nx,ny))continue;
+        if(dx&&dy&&(!fits(x+dx,y)||!fits(x,y+dy)))continue;
+        const bucket=this.visitKey(...point(nx,ny));
         if(bucket!==startBucket&&(this.blocked.get(bucket)||0)>now)continue;
         seen.add(id);queue.push({x:nx,y:ny,parent:i,d:d+CELL*(dx&&dy?Math.SQRT2:1)});
       }
@@ -267,19 +365,36 @@ class MazeMap {
     const tried=new Set();
     for(const choice of choices){
       yield;
-      const end=queue[choice.i],bucket=this.visitKey(center(end.x),center(end.y));
+      const end=queue[choice.i],bucket=this.visitKey(...point(end.x,end.y));
       if(tried.has(bucket))continue;
       tried.add(bucket);
       const path=[];
-      for(let i=choice.i;i>0;i=queue[i].parent)path.push([center(queue[i].x),center(queue[i].y)]);
+      for(let i=choice.i;i>0;i=queue[i].parent)path.push(point(queue[i].x,queue[i].y));
       path.reverse();
-      if(choice.i===finalIndex)path[path.length-1]=this.exit.slice();
+      if(choice.i===finalIndex&&this.exit)path[path.length-1]=this.exit.slice();
       for(let j=Math.min(path.length-1,20);j>=0;j--){
         const p=path[j],len=distance(p,this.pose);
-        if(len>2||len<(choice.i===finalIndex?.18:.44)||!this.segmentClear(p))continue;
+        if(len>2||len<(choice.i===finalIndex?.18:.44))continue;
+        if(!this.segmentClear(p)){
+          const a=Math.atan2(p[1]-this.pose[1],p[0]-this.pose[0]);
+          if(!this.turnCandidate&&len>=.55&&Math.cos(a-this.pose[2])<0)this.turnCandidate=p;
+          continue;
+        }
         this.leg=p;this.route=[this.pose.slice(0,2),...path];
         this.note=choice.i===finalIndex?'向指定出口行进':(this.visits.get(this.visitKey(...p))||0)>0?'沿已知通道返回岔口':frontiers.has(bucket)?'探索已观测区域的边缘':'前往尚未到访的位置补充观测';
         return p;
+      }
+    }
+    // A narrow aisle aligned with the robot can also fall between grid nodes.
+    // Advance only toward an unvisited, observed region (or set up a retreat).
+    for(const direction of [1,-1]){
+      for(const length of [1.6,1.2,.8,.55]){
+        const yaw=this.pose[2],p=[this.pose[0]+direction*length*Math.cos(yaw),this.pose[1]+direction*length*Math.sin(yaw)];
+        const bucket=this.visitKey(...p);
+        if(this.visits.has(bucket)||(this.blocked.get(bucket)||0)>now||!this.walkable(index(p[0]),index(p[1]),...p))continue;
+        if(this.segmentClear(p)){
+          this.leg=p;this.route=[this.pose.slice(0,2),p];this.note='沿已观测窄通道探索';return p;
+        }
       }
     }
     this.note='等待新的通道观测，持续重选分支';
@@ -296,7 +411,7 @@ class MazeMap {
       tiles.push([t.tx,t.ty,bytes.toString('base64')]);
     }
     return {id:this.id,generation:this.generation,revision:this.version,cell:CELL,tile:TILE,baseExtension:BASE_EXTENSION,
-      ageMs:this.at?Date.now()-this.at:null,pose:this.pose,origin:this.origin,hint:this.hint,exit:this.exit,
+      ageMs:this.at?Date.now()-this.at:null,pose:this.pose,origin:this.origin,hint:this.hint,exit:this.exit,bounds:this.bounds,
       coverage:this.coverage,departureClear:this.pose?this.footprintClear(...this.pose):null,
       trail:this.trail,route:this.route,leg:this.leg,note:this.note,nearReturns:this.nearReturns,tiles};
   }

@@ -1,4 +1,8 @@
 #pragma once
+#include <deque>
+#include <chrono>
+#include <set>
+#include <tuple>
 #include "basic_control/maze_guard.h"
 #include "basic_control/rate_limit.h"
 #include "basic_control/frontier_search.h"
@@ -150,6 +154,12 @@ class GapRoam {
   double pivot_blocked_=-1.;
   double turn_retry_at_=-1.,last_turn_retry_=-1.;
   Pose turn_retry_pose_{};
+  int pivot_shift_sign_=0;
+  Pose pivot_shift_origin_{};
+  double blind_radius_=0.;
+  struct Maneuver {Pose end;int gear;};
+  std::deque<Maneuver> recovery_path_;
+  double recovery_wait_=-1.;
   int escape_sign_=0;
   double escape_blocked_=-1.;
   Pose escape_start_{};
@@ -392,6 +402,10 @@ class GapRoam {
   template<size_t N>
   bool planTurn(Pose pose,const std::vector<ObstaclePoint>& points,RayView rays,
                 const std::array<double,N>& depth,double extension,bool routed,double route){
+    auto viewAvailable=[&](double yaw,double shift){
+      const double x=pose.x+shift*std::cos(pose.yaw+yaw),y=pose.y+shift*std::sin(pose.yaw+yaw);
+      return std::hypot(x-pivot_shift_origin_.x,y-pivot_shift_origin_.y)>=blind_radius_;
+    };
     std::vector<size_t> lanes;
     for(size_t i=1;i<N;++i)if(depth[i]>=.50&&std::abs(angle(i*2*pi/N))>.40)lanes.push_back(i);
     if(lanes.empty())return false;
@@ -412,7 +426,7 @@ class GapRoam {
       for(const auto& p:local)turned.push_back({c*p.x+s*p.y,c*p.y-s*p.x,p.remembered});
       for(double distance:{.04,.055,.075,.11,.16,.24,.32,.42})for(int sign:{1,-1}){
         const double shift=sign*distance;
-        if(!shiftFits(turned,shift,extension))continue;
+        if(!viewAvailable(start,shift)||!shiftFits(turned,shift,extension))continue;
         for(size_t i:lanes){
           const double final=angle(i*2*pi/N);
           if(!turnFits(turned,angle(final-start),extension,shift))continue;
@@ -433,7 +447,7 @@ class GapRoam {
         const double part=std::copysign(amount,target);
         for(double travel:{0.,.025,.05,.075,.11,.16,.24,.32})for(int sign:{1,-1}){
           const double shift=sign*travel;
-          if(!turnFits(local,part,extension+reserve,shift))continue;
+          if(!viewAvailable(0.,shift)||!turnFits(local,part,extension+reserve,shift))continue;
           if(travel>0.&&(!shiftFits(local,shift,extension)||!seenLane(points,sign<0?pi:0.,travel,rays)))continue;
           partial_turn_=true;shift_start_=pose;shift_blocked_=-1.;escape_sign_=0;
           shift_distance_=shift;exit_yaw_=pose.yaw+part;
@@ -444,6 +458,73 @@ class GapRoam {
       }
     }
     return false;
+  }
+  // After regaining sight near a wall, search short stop-turn-drive
+  // maneuvers. A shift may cross the shadow; a planned pivot may not.
+  bool planAroundShadow(Pose start,const std::vector<ObstaclePoint>& points,double extension){
+    struct Node {Pose p;int parent,gear;double cost;};
+    std::vector<Node> nodes{{start,-1,0,0.}};
+    using Entry=std::pair<double,int>;
+    std::priority_queue<Entry,std::vector<Entry>,std::greater<Entry>> queue;
+    queue.push({0.,0});
+    std::set<std::tuple<int,int,int>> seen;
+    const double c=std::cos(start.yaw),s=std::sin(start.yaw);
+    std::vector<ObstaclePoint> local,world;
+    for(const auto& p:points)if(std::hypot(p.x,p.y)<1.40)
+      world.push_back({start.x+c*p.x-s*p.y,start.y+s*p.x+c*p.y});
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(7);
+    while(!queue.empty()&&nodes.size()<4500&&std::chrono::steady_clock::now()<deadline){
+      const int index=queue.top().second;queue.pop();
+      const Node n=nodes[index];const Pose p=n.p;
+      const auto key=std::make_tuple(int(std::round((p.x-start.x)/.018)),int(std::round((p.y-start.y)/.018)),
+                                     int(std::round(angle(p.yaw-start.yaw)/.15)));
+      if(!seen.insert(key).second)continue;
+      const double cs=std::cos(p.yaw),sn=std::sin(p.yaw);
+      local.clear();
+      for(const auto& w:world){const double x=w.x-p.x,y=w.y-p.y;local.push_back({cs*x+sn*y,cs*y-sn*x});}
+      const bool visible=std::hypot(p.x-pivot_shift_origin_.x,p.y-pivot_shift_origin_.y)+.0001>=blind_radius_;
+      const double delta=angle(heading_-p.yaw);
+      if(visible&&turnFits(local,delta,extension+.003)){
+        recovery_path_.push_front({{p.x,p.y,heading_},0});
+        for(int i=index;i>0;i=nodes[i].parent)recovery_path_.push_front({nodes[i].p,nodes[i].gear});
+        return true;
+      }
+      auto add=[&](Pose q,int gear,double cost){
+        if(std::hypot(q.x-start.x,q.y-start.y)>.52)return;
+        nodes.push_back({q,index,gear,n.cost+cost});
+        queue.push({n.cost+cost+.22*std::abs(angle(heading_-q.yaw)),int(nodes.size()-1)});
+      };
+      if(visible)for(double a:{-.44,-.22,.22,.44})if(turnFits(local,a,extension+.003))
+        add({p.x,p.y,p.yaw+a},0,std::abs(a)*.27);
+      for(double d:{-.14,-.07,.07,.14})if(shiftFits(local,d,extension+.003))
+        add({p.x+d*cs,p.y+d*sn,p.yaw},d<0?-1:1,std::abs(d)+.025);
+    }
+    return false;
+  }
+  Command followRecovery(Pose p,const std::vector<ObstaclePoint>& points,RayView rays,Command measured,
+                         Command previous,double t,double dt,double extension){
+    const Maneuver m=recovery_path_.front();
+    const double yaw=angle(m.end.yaw-p.yaw);
+    const double distance=m.gear*((m.end.x-p.x)*std::cos(m.end.yaw)+(m.end.y-p.y)*std::sin(m.end.yaw));
+    Command cmd{};
+    if(m.gear?distance<=.004:std::abs(yaw)<.018){
+      if(std::abs(measured.v)<.012&&std::abs(measured.w)<.025){
+        recovery_path_.pop_front();recovery_wait_=-1.;
+        if(recovery_path_.empty()){chosen_=turning_=dead_end_turn_=false;next_scan_=t;}
+      }
+      return hold("roam_settle_pivot");
+    }
+    if(m.gear&&std::abs(yaw)<.09){
+      cmd=reposition(points,rays,measured,previous,t,dt,extension,m.gear,false,std::min(.10,distance*1.5));
+    }else if(!m.gear&&std::abs(measured.v)<.015&&pivotCoverage(p,rays,t)&&turnFits(points,yaw,extension)){
+      state="roam_turn_setup";
+      cmd=rateLimit({0.,std::copysign(std::min(.34,std::sqrt(.8*std::abs(yaw))),yaw)},previous,dt,.2,.6);
+      if(!mazeBrakeClear(points,cmd,extension)||!mazeBrakeClear(points,measured,extension))cmd={};
+    }
+    if(cmd.v!=0.||cmd.w!=0.)recovery_wait_=-1.;
+    else if(recovery_wait_<0.)recovery_wait_=t;
+    else if(t-recovery_wait_>.65){recovery_path_.clear();recovery_wait_=-1.;next_scan_=t;}
+    return cmd;
   }
   // Return true while this maneuver owns the command. A failed scan stops
   // the command immediately. Brief feedback noise does not reverse the plan.
@@ -545,6 +626,20 @@ class GapRoam {
     memory_.observe(pose,false,backtracking_);
     if(!rays.scan)return hold("roam_no_scan");
     if(!(dt>0.&&dt<=.25))return hold("roam_control_interval");
+    if(!brakeClear(points,measured))return hold("roam_braking_obstacle");
+    if(!recovery_path_.empty())return followRecovery(pose,points,rays,measured,previous,t,dt,coneAllowance);
+    if(pivot_shift_sign_){
+      if(!pivotCoverage(pose,rays,t)&&std::hypot(pose.x-pivot_shift_origin_.x,pose.y-pivot_shift_origin_.y)<.18){
+        auto cmd=reposition(points,rays,measured,previous,t,dt,coneAllowance,pivot_shift_sign_,false,.018);
+        if(cmd.v!=0.||std::abs(measured.w)>.02||previous.w!=0.||previous.v!=0.)return cmd;
+      }
+      const bool reacquired=pivotCoverage(pose,rays,t);
+      if(reacquired)blind_radius_=std::hypot(pose.x-pivot_shift_origin_.x,pose.y-pivot_shift_origin_.y);
+      pivot_shift_sign_=0;turn_retry_at_=-1.;
+      next_scan_=t;
+      if(reacquired&&planAroundShadow(pose,points,coneAllowance))return hold("roam_settle_pivot");
+    }
+    if(std::hypot(pose.x-pivot_shift_origin_.x,pose.y-pivot_shift_origin_.y)>.50)blind_radius_=0.;
     if(search_.observePose(pose,t)){
       turn_phase_=TurnPhase::idle;escape_sign_=0;
       turning_=chosen_=dead_end_turn_=backing_=detouring_=false;next_scan_=t;
@@ -558,7 +653,6 @@ class GapRoam {
         backing_=true;back_start_=pose;back_distance_=.55;next_scan_=t+.25;
       }
     }
-    if(!brakeClear(points,measured))return hold("roam_braking_obstacle");
     if(recent_.active){
       Command retrace{};
       if(pivotCoverage(pose,rays,t)&&recent_.step(pose,points,rays,measured,previous,dt,retrace)&&
@@ -824,7 +918,12 @@ class GapRoam {
           turning_=chosen_=false;next_scan_=t;
           return hold("roam_return_rescan");
         }
-        const bool observed=pivotCoverage(pose,rays,t);
+        const bool diskObserved=pivotCoverage(pose,rays,t);
+        const double brakeRate=std::max({.24,std::abs(previous.w),std::abs(measured.w)});
+        const double brakeAngle=brakeRate*(.25+dt)+brakeRate*brakeRate/1.20;
+        const bool sectorObserved=!diskObserved&&previous.v==0.&&std::abs(measured.v)<.02&&
+          stoppedTurnObserved(rays,std::copysign(brakeAngle,delta),t);
+        const bool observed=diskObserved||sectorObserved;
         const bool obstructed=!turnFits(points,delta,coneAllowance);
         const bool shortSweep=observed&&obstructed&&canContinuePivot(points,delta,coneAllowance,measured,previous,dt);
         if((backtracking_||dead_end_turn_)&&(!observed||obstructed))noteTurnRetry(pose,t);
@@ -832,7 +931,18 @@ class GapRoam {
           if(pivot_blocked_<0.)pivot_blocked_=t;
           if(t-pivot_blocked_<.36)return hold("roam_return_rescan");
         }else pivot_blocked_=-1.;
-        if(!observed&&!obstructed&&dead_end_turn_)return hold("roam_pivot_unobserved");
+        if(!observed&&!obstructed&&dead_end_turn_){
+          // A persistent blind flank can survive every rescan at this pose.
+          // Keep the return heading and move only along a freshly observed,
+          // brakeable strip until the pivot can be checked again.
+          if(turn_retry_at_>=0.&&t-turn_retry_at_>=1.15){
+            const int side=translationRoom(points,1,coneAllowance)>=translationRoom(points,-1,coneAllowance)?1:-1;
+            auto cmd=reposition(points,rays,measured,previous,t,dt,coneAllowance,side,true,.08);
+            if(cmd.v!=0.){pivot_shift_sign_=cmd.v>0.?1:-1;pivot_shift_origin_=pose;}
+            return cmd;
+          }
+          return hold("roam_pivot_unobserved");
+        }
         if((obstructed&&!shortSweep)||!observed){
           turning_=chosen_=dead_end_turn_=false;next_scan_=t;
           if(!backtracking_&&seenLane(points,pi,.20,rays)){backing_=true;back_start_=pose;}
@@ -844,7 +954,7 @@ class GapRoam {
         // effect. Keep the full rate on the long part of a U-turn.
         const double toward=std::max(0.,measured.w*std::copysign(1.,delta));
         const double remaining=std::max(0.,std::abs(delta)-.04-.18*toward);
-        const double speed=std::min(shortSweep?.24:.52,std::sqrt(2.*.60*remaining));
+        const double speed=std::min(shortSweep||sectorObserved?.24:.52,std::sqrt(2.*.60*remaining));
         desired.w=std::copysign(speed,delta);
         state=shortSweep?"roam_slow_for_turn":dead_end_turn_?"roam_uturn":short_return_turn_&&!backtracking_?"roam_probe_turn":"pivot_to_path";
         // A translating turn can sweep farther than a stationary pivot. Bound

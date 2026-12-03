@@ -12,8 +12,8 @@
       <param name="DWAPlannerROS/min_vel_trans" value="0.035"/>
       <param name="DWAPlannerROS/min_vel_theta" value="0.05"/>
       <param name="oscillation_timeout" value="15.0"/>
-      <param name="global_costmap/footprint_padding" value="0.04"/>
-      <param name="local_costmap/footprint_padding" value="0.04"/>
+      <param name="global_costmap/footprint_padding" type="double" value="$(optenv LAB26_FOOTPRINT_PADDING 0.04)"/>
+      <param name="local_costmap/footprint_padding" type="double" value="$(optenv LAB26_FOOTPRINT_PADDING 0.04)"/>
       <param name="global_costmap/obstacles/observation_sources" value="lidar free_rays"/>
       <param name="local_costmap/obstacles/observation_sources" value="lidar free_rays"/>
       <param name="global_costmap/obstacles/lidar/clearing" value="false"/>

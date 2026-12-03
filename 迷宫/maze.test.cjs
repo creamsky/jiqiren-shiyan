@@ -13,6 +13,22 @@ function scene(){
 function rectangle(map,left,right,bottom,top){
   for(let x=left;x<=right;x++)for(let y=bottom;y<=top;y++)map.mark(x,y,1);
 }
+test('exploration finds an observed opening beyond the arena and waits for measured standstill',()=>{
+  const map=scene();rectangle(map,-8,32,-8,8);
+  map.goals({kind:'bounds',id:map.id,x:-1,y:-1,x2:1.2,y2:1});
+  assert.ok(plan(map));assert.ok(map.outside(map.route.at(-1)));
+  assert.equal(map.outside([1.4,0]),false);
+  const sent=[],mission=new MazeMission(map,cmd=>{sent.push(cmd);return true;});
+  const task={phase:'running',options:{mode:'explore'}};
+  mission.start(task,()=>true,1000);
+  map.pose=[1.85,.05,0];
+  mission.tick({healthy:true,status:{stage:'DRIVING'},statusAt:1100,stopped:false},1100);
+  assert.deepEqual(sent,['stop']);assert.equal(task.phase,'running');
+  mission.tick({healthy:true,status:{stage:'FAULT',reason:'Operator stop',paused:true},statusAt:1200,stopped:true},1200);
+  mission.tick({healthy:true,status:{stage:'FAULT',reason:'Operator stop',paused:true},statusAt:1300,stopped:true},1300);
+  assert.equal(task.phase,'completed');
+  map.reset();assert.equal(map.bounds,null);
+});
 function plan(map,now=1000){
   const work=map.search(now);
   let result;
@@ -21,7 +37,59 @@ function plan(map,now=1000){
 }
 function targets(map,kind,x,y){map.goals({kind,x,y,id:map.id});}
 
-test('rays are transformed at their own pose, stop at returns, and tiles distinguish base from unknown',()=>{
+test('measured side returns allow a 57 cm straight aisle at arbitrary grid offsets',()=>{
+  for(const y of [-.04,0,.049]){
+    const map=new MazeMap(),marks=[];
+    for(let x=-.5;x<2.5;x+=.05)marks.push([x,.285],[x,-.285]);
+    map.accept({generation:'aisle',frame:'camera_init',stamp:1,pose:[0,y,0],marks,rays:[]});
+    rectangle(map,-7,28,-8,8);
+    assert.ok(map.footprintClear(0,y,0));
+    assert.equal(map.footprintClear(0,y,Math.PI/2),false);
+    assert.ok(map.segmentClear([1.2,y]));
+    assert.ok(map.brakingClear(.16,0));
+    targets(map,'exit',1.2,y);assert.ok(plan(map));
+    map.accept({generation:'aisle',frame:'camera_init',stamp:2,pose:[0,y,0],marks:[[.45,.265]],rays:[]});
+    assert.equal(map.segmentClear([1.2,y]),false);
+  }
+});
+
+test('an oblique measured aisle supports exploration and an off-grid exit',()=>{
+  const map=new MazeMap(),a=.39,pose=[.024,-.012,a],marks=[];
+  for(let x=-1;x<2.6;x+=.018)marks.push([x,.285],[x,-.285]);
+  map.accept({generation:'oblique',frame:'camera_init',stamp:1,pose,marks,rays:[]});
+  rectangle(map,-15,32,-15,20);
+  const exit=[pose[0]+1.56*Math.cos(a),pose[1]+1.56*Math.sin(a)];
+  const leg=plan(map);assert.ok(leg&&map.segmentClear(leg));
+  targets(map,'exit',...exit);assert.deepEqual(plan(map),exit);
+});
+
+test('successive position goals reach an exit around two alternating walls',()=>{
+  const map=scene(),walls=[];
+  rectangle(map,-8,77,-22,22);
+  for(const [x,from,to] of [[2,-2.2,.5],[4.2,-.5,2.2]]){
+    for(let y=from;y<=to+.0001;y+=.025){
+      walls.push([x,y]);map.mark(Math.floor(x/CELL),Math.floor(y/CELL),2,x,y);
+    }
+  }
+  targets(map,'exit',6.8,.05);
+  let legs=0;
+  while(distance(map.pose,map.exit)>.2&&legs++<20){
+    const goal=plan(map);assert.ok(goal,'a new leg exists from '+map.pose);
+    const [x,y,yaw]=map.pose,dx=goal[0]-x,dy=goal[1]-y,bearing=Math.atan2(dy,dx);
+    const turn=Math.atan2(Math.sin(bearing-yaw),Math.cos(bearing-yaw));
+    function check(px,py,a){
+      for(const [wx,wy] of walls){
+        const u=(wx-px)*Math.cos(a)+(wy-py)*Math.sin(a),v=(wy-py)*Math.cos(a)-(wx-px)*Math.sin(a);
+        assert.ok(Math.abs(u)>.325||Math.abs(v)>.275,'body intersected a wall');
+      }
+    }
+    for(let i=0;i<=100;i++){check(x,y,yaw+i/100*turn);check(x+i/100*dx,y+i/100*dy,bearing);}
+    map.pose=[...goal,bearing];
+  }
+  assert.ok(distance(map.pose,map.exit)<=.2&&legs>=3);
+});
+
+test('rays stop at measured returns and surrounding unknown tiles remain unknown',()=>{
   const map=new MazeMap();
   const scan={frame:'camera_init',generation:'a',stamp:1,pose:[.05,.05,Math.PI/2],marks:[[1,0]],rays:[[2,0]]};
   assert.ok(map.accept(scan));assert.equal(map.value(0,7),1);assert.equal(map.value(0,10),2);
@@ -29,7 +97,7 @@ test('rays are transformed at their own pose, stop at returns, and tiles disting
   const snap=map.snapshot('',0);
   const tile=Buffer.from(snap.tiles.find(([x,y])=>x===0&&y===0)[2],'base64');
   const code=(x,y)=>{const i=y*32+x;return tile[i>>2]>>((i&3)*2)&3;};
-  assert.equal(code(0,10),2);assert.equal(code(1,10),3);assert.equal(code(0,7),1);
+  assert.equal(code(0,10),2);assert.equal(code(1,10),0);assert.equal(code(0,7),1);
   assert.deepEqual(map.snapshot(snap.id,snap.revision).tiles,[]);
   assert.equal(map.accept(scan),false);
   assert.equal(map.accept({...scan,stamp:2,marks:[[NaN,0]]}),false);
@@ -52,13 +120,13 @@ test('horizontal-only observations never clear an obstacle of unknown height, ev
   assert.equal(map.value(10,4),2);
 });
 
-test('unknown exits, unobserved footprint corners and passages narrower than the padded vehicle are rejected',()=>{
+test('unknown exits, unobserved footprint corners and passages narrower than the vehicle are rejected',()=>{
   const map=scene();
   assert.throws(()=>targets(map,'exit',40,0),/已观测/);
   rectangle(map,-10,30,-10,10);assert.ok(map.segmentClear([1.5,.05]));
   const t=map.tile(9,3);t.data[map.offset(9,3)]=0;
   assert.equal(map.segmentClear([1.5,.05]),false);map.mark(9,3,1);
-  map.mark(9,4,2);map.mark(9,-4,2);
+  map.mark(9,3,2,.95,.32);map.mark(9,-3,2,.95,-.22);
   assert.equal(map.segmentClear([1.5,.05]),false);
   const wide=scene();rectangle(wide,-10,30,-10,10);wide.mark(9,7,2);wide.mark(9,-7,2);
   assert.ok(wide.segmentClear([1.5,.05]));
@@ -114,7 +182,7 @@ test('long designated exit uses bounded legs and an occupied shortcut cannot cro
   const wall=scene();rectangle(wall,-15,45,-20,20);
   for(let y=-20;y<=5;y++)wall.mark(15,y,2);
   targets(wall,'exit',3.5,.05);goal=plan(wall);
-  assert.ok(goal&&wall.segmentClear(goal));assert.ok(wall.route.some(p=>p[1]>1));
+  assert.ok(goal&&wall.segmentClear(goal));assert.ok(wall.route.some(p=>p[1]>.55+.275));
 });
 
 test('a failed branch yields another reachable approach before its retry time',()=>{
@@ -168,8 +236,9 @@ test('the maze supervisor leaves a stopped start to the controller and still abo
   const s=supervisor(),leg=firstLeg(s);
   Object.assign(s.status,{stage:'WAITING',reason:'',maze_leg:leg.id});
   s.ctx.stopped=false;s.ctx.statusAt=2100;
-  s.map.mark(4,3,2);
-  assert.equal(s.map.brakingClear(0,0),false);
+  s.map.mark(4,2,2,.44,.26);
+  assert.equal(s.map.brakingClear(0,0),true);
+  assert.equal(s.map.brakingClear(.12,0),false);
   s.mission.tick(s.ctx,2101);
   assert.equal(s.mission.run.leg,leg);
   assert.ok(!s.sent.includes('stop'));
@@ -236,13 +305,13 @@ test('roaming favors a clear forward corridor, chooses a side when blocked, and 
   targets(map,'exit',-.9,-1.2);choose();assert.deepEqual(map.route.at(-1),map.exit);
 });
 
-test('a close side return from the parked robot blocks departure without declaring the maze finished',()=>{
+test('a measured return 1.8 cm outside the parked chassis allows departure',()=>{
   const s=supervisor('roam');
   s.map.accept({frame:'camera_init',generation:s.map.generation,stamp:2,pose:s.map.pose,marks:[[-.133,.293]],rays:[]});
   s.mission.tick(s.ctx,1100);s.mission.tick(s.ctx,2600);
-  assert.equal(s.map.snapshot('',0).departureClear,false);
-  assert.ok(!s.sent.some(c=>c.startsWith('startmaze ')));
-  assert.equal(s.task.phase,'running');assert.match(s.task.log,/净距/);
+  assert.equal(s.map.snapshot('',0).departureClear,true);
+  assert.ok(s.sent.some(c=>c.startsWith('startmaze ')));
+  assert.equal(s.task.phase,'running');
 });
 
 test('a fresh obstacle arriving midway through a roaming search vetoes a previously clear forward candidate',()=>{

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=迷宫一键启动
+Exec=/home/nvidia/maze/maze-local.py
+Path=/home/nvidia/maze
+Terminal=true
+Icon=utilities-terminal

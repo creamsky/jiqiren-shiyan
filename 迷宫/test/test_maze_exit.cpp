@@ -127,7 +127,7 @@ Maze makeMaze(int seed,std::string style){
   return maze;
 }
 
-bool run(int seed,const std::string& style,bool verbose){
+bool run(int seed,const std::string& style,bool verbose,double extension){
   const Maze maze=makeMaze(seed,style);
   const bool jitter=style=="turn_jitter";
   GapRoam planner;
@@ -168,7 +168,7 @@ bool run(int seed,const std::string& style,bool verbose){
       measured.v=std::round(feedback.v*1000.)/1000.;
       measured.w=std::round(feedback.w*100.)/100.+.01*((tick/3)%3-1);
     }
-    cmd=planner.step(odom,seen,{&rays,c*dx+s*dy,c*dy-s*dx,atScan.yaw-p.yaw},measured,cmd,now,dt,.18);
+    cmd=planner.step(odom,seen,{&rays,c*dx+s*dy,c*dy-s*dx,atScan.yaw-p.yaw},measured,cmd,now,dt,extension);
     if(jitter&&leavePocket<0.){
       const std::string state=planner.state;
       const bool shift=!checkedShift&&(state=="roam_turn_forward"||state=="roam_turn_reverse")&&cmd.v!=0.;
@@ -177,8 +177,8 @@ bool run(int seed,const std::string& style,bool verbose){
         const RayView view{&rays,c*dx+s*dy,c*dy-s*dx,atScan.yaw-p.yaw};
         auto blocked=planner,stale=planner;
         auto changed=seen;changed.push_back({shift&&cmd.v<0.?-.44:.44,.33});
-        const auto stop=blocked.step(odom,changed,view,measured,cmd,now+.01,.01,.18);
-        const auto blind=stale.step(odom,seen,view,measured,cmd,now+.35,dt,.18);
+        const auto stop=blocked.step(odom,changed,view,measured,cmd,now+.01,.01,extension);
+        const auto blind=stale.step(odom,seen,view,measured,cmd,now+.35,dt,extension);
         if(stop.v!=0.||stop.w!=0.||blind.v!=0.||blind.w!=0.){outcome="unsafe recovery";break;}
         checkedShift=checkedShift||shift;checkedTurn=checkedTurn||turn;
       }
@@ -216,5 +216,6 @@ bool run(int seed,const std::string& style,bool verbose){
 }
 }
 int main(int argc,char** argv){
-  return run(argc>1?std::atoi(argv[1]):0,argc>2?argv[2]:"walls",argc>3)?0:1;
+  const bool measured=argc>3&&std::string(argv[3])=="--measured";
+  return run(argc>1?std::atoi(argv[1]):0,argc>2?argv[2]:"walls",argc>3&&!measured,measured?0.:.18)?0:1;
 }

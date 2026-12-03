@@ -11,7 +11,7 @@ exec 7>logs/experiment-prepare.lock
 flock -n 7 || { echo 'Another prepare is in progress' >&2; exit 1; }
 # Wait for the identified USB devices, not a stale ROS topic or tty number.
 device_deadline=$((SECONDS+30))
-until [[ -c /dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_Controller_0001-if00-port0 && -e /sys/class/net/can0 ]]; do
+until [[ -c /dev/wheeltec_IMU && -e /sys/class/net/can0 ]]; do
   if ((SECONDS>=device_deadline)); then echo 'IMU USB serial or USB-CAN missing; check device connection' >&2; exit 1; fi
   sleep 1
 done
@@ -90,7 +90,8 @@ if ! $sensors_only && [[ $mode == 00 && $rc != 1 && $rc != 3 ]]; then
   echo 'Requesting CAN mode at zero speed'
   "${ROBOT_PYTHON:-/usr/bin/python3}" "$LAB26_ROOT/enable_can_mode.py"
 fi
-if [[ ${2:-} != --roam && -f /home/nvidia/lab3-dwa/start.sh ]]; then bash /home/nvidia/lab3-dwa/start.sh 7>&-;fi
+if [[ ${2:-} == --roam ]]; then export LAB26_FOOTPRINT_PADDING=0; fi
+if [[ -f /home/nvidia/lab3-dwa/start.sh ]]; then bash /home/nvidia/lab3-dwa/start.sh 7>&-;fi
 bash ./keep_screen_awake.sh 7>&-
 bash ./display_console.sh 7>&-
 if [[ ${2:-} == --roam ]]; then

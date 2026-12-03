@@ -50,4 +50,11 @@ if [[ -n ${backup:-} ]]; then
   done
 fi
 cmp "$build/maze_controller" "$lib/maze_controller"
+if ! grep -Fq 'export LAB26_FOOTPRINT_PADDING=0' select_experiment.sh; then
+  grep -Fq 'then bash /home/nvidia/lab3-dwa/start.sh' select_experiment.sh
+  sed '/then bash \/home\/nvidia\/lab3-dwa\/start.sh/i\if [[ ${2:-} == --roam ]]; then export LAB26_FOOTPRINT_PADDING=0; fi' select_experiment.sh >select_experiment.sh.new
+  bash -n select_experiment.sh.new
+  chmod --reference=select_experiment.sh select_experiment.sh.new
+  mv select_experiment.sh.new select_experiment.sh
+fi
 echo 'Maze controller installed; prepare maze to activate at standstill.'

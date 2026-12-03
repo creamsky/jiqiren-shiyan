@@ -69,7 +69,20 @@ function createConsole({ port = 8765, tcpPort = 18766, ping = null, sshRunner, l
   const trajectory=new Trajectory();
   const registeredMap=new RegisteredMap();
   const mazeMap=new MazeMap();
-  const mission=new MazeMission(mazeMap,send);
+  let mazeLogAt=0;
+  const mission=new MazeMission(mazeMap,send,recordMaze);
+  function recordMaze(event,note){
+    if(require.main!==module)return;
+    const task=mission.run?.task||tasks.task;
+    if(task?.experiment!=='maze')return;
+    const time=new Date().toISOString();
+    const row={time,event,task:task.prepareId,phase:task.phase,map:mazeMap.id,pose:mazeMap.pose,
+      target:mazeMap.leg,exit:mazeMap.exit,bounds:mazeMap.bounds,state:status.avoidance_state,
+      command:[status.v,status.w],feedback:[status.feedback_v,status.feedback_w],reason:status.reason,
+      mode:task.nativeRoam?'native':mission.run?.mode,vehicleLeg:status.maze_leg,vehicleTask:status.onboard_id,note};
+    fs.appendFile(path.join(__dirname,'logs','maze-navigation-'+time.slice(0,10)+'.jsonl'),JSON.stringify(row)+'\n',
+      error=>{if(error)console.error('Maze log:',error.message);});
+  }
   const cloudGeneration=()=>status.map_generation||`pose:${trajectory.epoch}`;
   let mazeSeen=0,lidarOffset=null,pendingCloud=null;
   function registerPending(){
@@ -143,7 +156,9 @@ function createConsole({ port = 8765, tcpPort = 18766, ping = null, sshRunner, l
       mazeMap.reset();registeredMap.reset();pendingCloud=null;
     },
     startMaze:(task,alive,options)=>{
-      if(!options.mapId){
+      if(options.mapId!=null&&options.mapId!==mazeMap.id)throw Error('地图已更新，请在当前地图开始导航');
+      const directed=Boolean(mazeMap.exit||mazeMap.bounds||mazeMap.hint||options.hint!=null);
+      if(!directed&&[undefined,'explore','roam'].includes(options.mode)){
         if(!alive()||!stopped())throw Error('漫游启动条件已改变');
         tasks.dispatch(task,'startroam '+BASE_EXTENSION);
         Object.assign(task,{nativeRoam:true,awaitingActive:true,sentAt:Date.now()});
@@ -227,12 +242,17 @@ function createConsole({ port = 8765, tcpPort = 18766, ping = null, sshRunner, l
   const timer = setInterval(()=> {
     room.tick();
     const watchingMaze=Date.now()-mazeSeen<10000||!!mission.run;
-    if(connected&&(watchingMaze||trajectory.frame==='camera_init'))lidarReader.start(mission.run?'planner':watchingMaze?'maze':'mount');
+    const planning=mission.run||tasks.prepared==='maze'&&!tasks.task?.nativeRoam;
+    if(connected&&(watchingMaze||trajectory.frame==='camera_init'))lidarReader.start(planning?'planner':watchingMaze?'maze':'mount');
     else lidarReader.stop();
     if(mission.run){
       const unavailable=mazeUnavailable();
+      if(!unavailable&&mission.run.ownerAlive()&&!mission.run.paused&&!mission.run.recovery)send('heartbeat');
+      if(Date.now()-mazeLogAt>=1000){mazeLogAt=Date.now();recordMaze('sample',unavailable||mazeMap.note);}
       mission.tick({status,statusAt,unavailable,healthy:!unavailable,stopped:stopped()});
       if(!mission.run)tasks.prepared=null;
+    }else if(tasks.task?.nativeRoam&&tasks.task.phase==='running'&&Date.now()-mazeLogAt>=1000){
+      mazeLogAt=Date.now();recordMaze('sample',status.avoidance_reason||status.avoidance_state||'等待车端漫游反馈');
     }
   },100);
   const reply = (res, code, data) => { res.writeHead(code, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}); res.end(JSON.stringify(data)); };
@@ -376,6 +396,7 @@ function createConsole({ port = 8765, tcpPort = 18766, ping = null, sshRunner, l
     }
     if(req.url==='/api/maze/goal'){
       if(!room.valid(token,body.lease)||!connected)return reply(res,409,{error:'请先取得控制权'});
+      if(tasks.task?.nativeRoam&&tasks.task.phase==='running')return reply(res,409,{error:'车端正在自主漫游。请先停车，再准备地图并指定出口或场地边界'});
       if(tasks.prepared!=='maze'||!mazeHealthy())return reply(res,409,{error:'请先准备本轮迷宫地图'});
       try{mazeMap.goals(body);mission.retarget();return reply(res,200,{ok:true});}
       catch(error){return reply(res,409,{error:error.message});}
