@@ -10,15 +10,15 @@
 #surfaceLegend[hidden], #surfaceLegend [hidden], #mazeGridLegend[hidden] { display: none; }
 #mazeGridLegend { max-width: calc(100vw - 50px); }
 #mazeGridLegend button { pointer-events: auto; }
-#mazeGridLegend .seen { background: #567a81; }
+#mazeGridLegend .seen { background: #52617b; }
 #mazeGridLegend .mark { background: #f4a364; }
 #mazeGridLegend .echo { background: #fff1a8; }
 #mazeGridLegend .pad { background: #94694c; }
-#mazeGridLegend .trail { background: #65acb0; }
+#mazeGridLegend .trail { background: #98bbf1; }
 #mazeGridLegend .route { background: transparent; border-top: 2px dashed #cb9e4f; }
 #surfaceLegend .near-return { background: #ff825d; }
 #surfaceLegend .low-return { background: #e78e2d; }
-#surfaceLegend .raised-return { background: #48b6bb; }
+#surfaceLegend .raised-return { background: #7db0fa; }
 #mazeGoals { margin: 12px 0; }
 #mazePick { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
 #mazePick svg { width: 15px; height: 15px; }

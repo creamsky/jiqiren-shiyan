@@ -55,10 +55,21 @@ window.Workbench = (() => {
     byId('experimentCount').textContent=matches.length+' / '+items.length+' 个实验';
   }
   function load(registry){items=registry;const groups=['全部',...new Set(items.map(x=>x.category||'其他'))];byId('experimentFilters').replaceChildren();for(const name of groups){const b=el('button',name===category?'active':'',name);b.setAttribute('aria-pressed',String(name===category));b.onclick=()=>{category=name;for(const other of byId('experimentFilters').children){other.classList.toggle('active',other===b);other.setAttribute('aria-pressed',String(other===b));}renderList();};byId('experimentFilters').append(b);}select(items.find(x=>x.enabled)?.id);}
-  byId('experimentPicker').onclick=()=>{if(locked)return;document.dispatchEvent(new Event('control-suspend'));byId('experimentSearch').value='';renderList();dialog.showModal();byId('experimentSearch').focus();};
+  byId('experimentPicker').onclick=()=>{if(locked)return;document.dispatchEvent(new Event('control-suspend'));byId('experimentSearch').value='';renderList();dialog.showModal();window.GlassMotion?.open(dialog,byId('experimentPicker'));byId('experimentSearch').focus();};
   byId('libraryClose').onclick=closeLibrary;dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)closeLibrary();}});byId('experimentSearch').oninput=renderList;
-  const closeSettings=()=>{const panel=byId('sceneSettings');byId('settingsToggle').setAttribute('aria-expanded','false');if(panel.animate&&!matchMedia('(prefers-reduced-motion: reduce)').matches){panel.animate([{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(.8)'}],{duration:160,easing:'ease-in'}).finished.catch(()=>{}).finally(()=>{panel.hidden=true;});}else panel.hidden=true;};
-  byId('settingsToggle').onclick=()=>{const panel=byId('sceneSettings');if(!panel.hidden){closeSettings();return;}panel.hidden=false;byId('settingsToggle').setAttribute('aria-expanded','true');window.GlassMotion?.anchor(panel,byId('settingsToggle'));};byId('settingsClose').onclick=()=>{closeSettings();byId('settingsToggle').focus();};
+  const settings=byId('sceneSettings'), settingsToggle=byId('settingsToggle');
+  function closeSettings(){
+    settingsToggle.setAttribute('aria-expanded','false');
+    if(window.GlassMotion)window.GlassMotion.close(settings);
+    else settings.hidden=true;
+  }
+  settingsToggle.onclick=()=>{
+    if(settingsToggle.getAttribute('aria-expanded')==='true'){closeSettings();return;}
+    settings.hidden=false;
+    settingsToggle.setAttribute('aria-expanded','true');
+    window.GlassMotion?.anchor(settings,settingsToggle);
+  };
+  byId('settingsClose').onclick=()=>{closeSettings();settingsToggle.focus();};
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!byId('sceneSettings').hidden){byId('settingsClose').click();}});
   document.addEventListener('click',event=>{const b=event.target.closest('[data-step]');if(!b||b.disabled)return;const input=byId(b.dataset.step);if(!input||input.disabled)return;commit(input,Number(input.value)+Number(b.dataset.delta));});
   document.addEventListener('input',event=>{if(event.target.matches('input[data-sync]')){const input=byId(event.target.dataset.sync);if(!input.disabled)commit(input,event.target.value);}});

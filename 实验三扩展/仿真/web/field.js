@@ -61,10 +61,10 @@ function circle(x,y,r,color,fill=true){
 }
 // Drawing palette only. Scene geometry and all screen/world conversions use metres.
 const mapInk = {
- dark: {grid:'#9bc8d32b', fine:'#b8e9e12b', axis:'#86c7c365', tick:'#9cb9c1', text:'#e1edec', label:'#13292eee',
-        cloud:'#8ae5d3', path:'#99e7c3', trail:'#f0b582', cone:'#ffbb82', block:'#a9c5e7', wash:'#eab07b18'},
- light:{grid:'#365f6d35', fine:'#4e788047', axis:'#3a7e7c79', tick:'#4b6873', text:'#233c44', label:'#f0f6f4ed',
-        cloud:'#086962', path:'#216956', trail:'#995820', cone:'#9e561f', block:'#476283', wash:'#ba6f2718'}
+ dark: {grid:'#a1b3d82b', fine:'#c3ccdf2b', axis:'#9eafd565', tick:'#a7b2cb', text:'#e6eaf4', label:'#1c2231ee',
+        cloud:'#b4cdff', path:'#c3b3ec', trail:'#f0b582', cone:'#ffbb82', block:'#a9c5e7', wash:'#eab07b18'},
+ light:{grid:'#4c597435', fine:'#68769347', axis:'#596d9e79', tick:'#55617a', text:'#28334b', label:'#f2f3f9ed',
+        cloud:'#34568c', path:'#655385', trail:'#995820', cone:'#9e561f', block:'#476283', wash:'#ba6f2718'}
 };
 function drawGrid(ink){
  const lo=world(0,map.height), hi=world(map.width,0), origin=screen(0,0);

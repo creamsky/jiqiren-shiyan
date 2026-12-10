@@ -77,7 +77,7 @@ window.MazeView=(()=>{
   function tileImage(encoded,n){
     const binary=atob(encoded),t=document.createElement('canvas');t.width=t.height=n;
     const c=t.getContext('2d'),im=c.createImageData(n,n);
-    const colors=[[0,0,0,0],[73,100,105,255],[248,173,97,255],[132,93,67,255]];
+    const colors=[[0,0,0,0],[82,97,123,255],[248,173,97,255],[132,93,67,255]];
     for(let y=0;y<n;y++)for(let x=0;x<n;x++){
       const i=y*n+x,v=(binary.charCodeAt(i>>2)>>((i&3)*2))&3;
       im.data.set(colors[v],((n-1-y)*n+x)*4);
@@ -131,7 +131,7 @@ window.MazeView=(()=>{
       ctx.beginPath();ctx.setLineDash(dash);ctx.strokeStyle=color;ctx.lineWidth=2;
       points.forEach((p,i)=>{const [x,y]=xy(p);if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);});ctx.stroke();ctx.setLineDash([]);
     }
-    line(data.trail,'#9de2df',[]);line(data.route,'#ffe094',[5,4]);
+    line(data.trail,'#98bbf1',[]);line(data.route,'#ffe094',[5,4]);
     if(data.bounds){
       const [l,b,r,t]=data.bounds;
       line([[l,b],[r,b],[r,t],[l,t],[l,b]],'#a4f3a8',[8,5]);
@@ -146,9 +146,9 @@ window.MazeView=(()=>{
       ctx.setLineDash(dashed?[4,4]:[]);ctx.arc(x,y,dashed?14:6,0,2*Math.PI);ctx.stroke();ctx.setLineDash([]);
       ctx.font='12px sans-serif';ctx.fillText(label,x+9,y-8);
     }
-    pin(data.origin,'起点','#b6dad9',false);pin(data.hint,'搜索区','#f0cb77',true);pin(data.exit,'出口','#a4f3a8',false);
+    pin(data.origin,'起点','#c0cdea',false);pin(data.hint,'搜索区','#f0cb77',true);pin(data.exit,'出口','#a4f3a8',false);
     const [x,y]=xy(data.pose);ctx.save();ctx.translate(x,y);ctx.rotate(-data.pose[2]);ctx.fillStyle='#f3ffff';
-    ctx.fillStyle='rgba(115,217,222,.32)';ctx.strokeStyle='#e7ffff';ctx.lineWidth=1.5;
+    ctx.fillStyle='rgba(153,185,246,.32)';ctx.strokeStyle='#e7ffff';ctx.lineWidth=1.5;
     ctx.fillRect(-.325*scale,-.275*scale,.65*scale,.55*scale);ctx.strokeRect(-.325*scale,-.275*scale,.65*scale,.55*scale);
     const arrow=Math.max(4,.24*scale);ctx.fillStyle='#f3ffff';
     ctx.beginPath();ctx.moveTo(arrow,0);ctx.lineTo(-arrow*.45,-arrow*.50);ctx.lineTo(-arrow*.45,arrow*.50);ctx.closePath();ctx.fill();ctx.restore();
