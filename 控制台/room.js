@@ -4,11 +4,12 @@ window.RoomUI=(()=>{
   let api,state,urls=[],signature='';
   const el=(tag,cls,text)=>{const n=document.createElement(tag);n.className=cls;n.textContent=text;return n;};
   const close=dialog=>window.GlassMotion?window.GlassMotion.close(dialog):dialog.close();
+  const show=(dialog,button)=>window.GlassMotion?.show?window.GlassMotion.show(dialog,button):dialog.showModal();
   const duration=ms=>{const s=Math.max(0,Math.floor(ms/1000));return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');};
   function init(callbacks,data){
     api=callbacks;urls=data.urls||[];
     if(data.room?.self?.name){render(data.room,api.online());let saved='';try{saved=localStorage.getItem('robot-nickname')||'';}catch{}if(saved&&saved!==data.room.self.name)act('join',{name:saved});}
-    else{try{$('nickname').value=localStorage.getItem('robot-nickname')||'';}catch{}$('joinDialog').showModal();}
+    else{try{$('nickname').value=localStorage.getItem('robot-nickname')||'';}catch{}show($('joinDialog'),$('identityBadge'));}
   }
   async function act(action,extra={}){try{const result=await api.act(action,extra);render(result.room,api.online());return result;}catch(error){api.message(error.message);return null;}}
   $('joinForm').onsubmit=async event=>{event.preventDefault();$('joinError').textContent='';try{
@@ -17,10 +18,10 @@ window.RoomUI=(()=>{
     close($('joinDialog'));render(result.room,api.online());
   }catch(error){$('joinError').textContent=error.message;}};
   $('joinCancel').onclick=()=>close($('joinDialog'));
-  $('identityBadge').onclick=()=>{$('nickname').value=state?.self?.name||'';$('joinError').textContent='';$('joinDialog').showModal();};
+  $('identityBadge').onclick=()=>{$('nickname').value=state?.self?.name||'';$('joinError').textContent='';show($('joinDialog'),$('identityBadge'));};
   $('releaseControl').onclick=()=>act('release');
   $('queueControl').onclick=()=>act(state?.queue.some(p=>p.id===state.self?.id)?'cancel':'queue');
-  $('takeoverControl').onclick=()=>{$('takeoverDialog').showModal();window.GlassMotion?.anchor($('takeoverDialog'),$('takeoverControl'));};
+  $('takeoverControl').onclick=()=>{show($('takeoverDialog'),$('takeoverControl'));};
   $('takeoverCancel').onclick=()=>close($('takeoverDialog'));
   $('takeoverConfirm').onclick=async()=>{close($('takeoverDialog'));await act('takeover');};
   $('shareOpen').onclick=()=>{
@@ -33,7 +34,7 @@ window.RoomUI=(()=>{
         catch{input.focus();input.select();$('shareHint').textContent='地址已选中，按 Ctrl+C 复制。';}
       };row.append(input,button);$('shareLinks').append(row);
     }
-    $('shareDialog').showModal();window.GlassMotion?.anchor($('shareDialog'),$('shareOpen'));
+    show($('shareDialog'),$('shareOpen'));
   };
   $('shareClose').onclick=()=>close($('shareDialog'));
   function render(room,online,newUrls){

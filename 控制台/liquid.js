@@ -186,8 +186,8 @@
     const dt = Math.min((now - (motionTime || now - 16)) / 1000, .05);
     motionTime = now;
     for (const [element, m] of motions) {
-      const value = spring(m, m.target, dt, m.stiffness, m.damping, .001);
-      if ((value === m.target && !m.velocity) || (m.dismiss && value <= 0)) {
+      const value = spring(m, m.target, dt, m.stiffness, m.damping, m.precision);
+      if (value === m.target && !m.velocity) {
         motions.delete(element);
         m.paint(m.target);
         m.finish?.();
@@ -207,7 +207,7 @@
       return;
     }
     if (options.impulse) m.velocity += options.impulse;
-    Object.assign(m, { target, dismiss: false, finish: undefined }, options);
+    Object.assign(m, { target, precision: .001, finish: undefined }, options);
     motions.set(element, m);
     m.paint(m.value);
     if (!motionFrame) motionFrame = requestAnimationFrame(stepMotions);
@@ -222,50 +222,51 @@
   document.addEventListener('visibilitychange', finishMotions);
   reduced.addEventListener('change', finishMotions);
 
-  const origins = new WeakMap();
-  function rememberOrigin(panel, trigger) {
-    const box = panel.getBoundingClientRect();
-    const x = trigger ? trigger.left + trigger.width / 2 - box.left : box.width / 2;
-    const y = trigger ? trigger.top + trigger.height / 2 - box.top : box.height * .38;
-    const ox = Math.min(Math.max(12, x), box.width - 12);
-    const oy = Math.min(Math.max(12, y), box.height - 12);
-    panel.style.transformOrigin = ox + 'px ' + oy + 'px';
-    // Project the launch point into the shelf and keep the rebound inside its gutter.
-    origins.set(panel, {
-      x: Math.max(-.37 * ox, Math.min(.37 * (box.width - ox), x - ox)),
-      y: Math.max(-.48 * oy, Math.min(.48 * (box.height - oy), y - oy)),
-      rebound: 6 / Math.max(1, .37 * box.width, .48 * box.height)
-    });
-  }
-  function animatePanel(panel, opening, trigger) {
-    if (opening && !motions.has(panel)) rememberOrigin(panel, trigger);
-    const origin = origins.get(panel) || { x: 0, y: 0, rebound: .08 };
-    animateValue(panel, opening ? 0 : 1, opening ? 1 : 0, {
-      stiffness: opening ? 300 : 490, damping: opening ? 20 : 30, dismiss: !opening,
-      paint(progress) {
-        const gap = progress > 1 ? (1 - progress) / (1 + (progress - 1) / origin.rebound) : 1 - progress;
-        panel.style.transform = 'translate3d(' + origin.x * gap + 'px,' + origin.y * gap + 'px,0) scale('
-          + (1 - .37 * gap) + ',' + (1 - .48 * gap) + ')';
-        panel.style.opacity = String(Math.max(0, Math.min(1, .05 + progress * 1.35)));
-        panel.style.setProperty('--opening-glint', String(Math.max(0, Math.min(1, gap * 1.4))));
-      },
-      finish() {
-        if (!opening) {
-          if (panel.tagName === 'DIALOG') panel.close();
-          else panel.hidden = true;
-          undock(panel);
+  // The native panel is laid out once at its resting size. Its real border box
+  // follows the spring, while the content and optical layers cancel that scale.
+  const clamp01 = v => Math.max(0, Math.min(1, v));
+  const mix = (a, b, t) => a + (b - a) * t;
+  const ease = v => { const t = clamp01(v); return t * t * (3 - 2 * t); };
+
+  // Inline disclosures grow below their own summary. Keep the text at its
+  // natural size and let the following controls move with the opening edge.
+  for (const details of document.querySelectorAll('details')) {
+    const summary = details.querySelector(':scope > summary');
+    if (!summary) continue;
+    const clip = document.createElement('div');
+    const content = document.createElement('div');
+    clip.className = 'disclosure-clip';
+    content.className = 'disclosure-content';
+    while (summary.nextSibling) content.append(summary.nextSibling);
+    clip.append(content);
+    details.append(clip);
+    summary.addEventListener('click', event => {
+      if (event.defaultPrevented || reduced.matches) return;
+      event.preventDefault();
+      const initial = Number(details.open);
+      const opening = !(motions.get(details)?.target ?? initial);
+      details.open = true;
+      clip.inert = !opening;
+      clip.dataset.revealing = '';
+      const height = content.getBoundingClientRect().height;
+      animateValue(details, initial, Number(opening), {
+        stiffness: 230, damping: 22,
+        paint(progress) {
+          const t = clamp01(progress);
+          clip.style.height = (height * t + 3 * Math.tanh(Math.max(0, progress - 1) * height / 3)) + 'px';
+          clip.style.setProperty('--disclosure-rim', Math.sin(Math.PI * t) * .65);
+        },
+        finish() {
+          details.open = opening;
+          clip.inert = false;
+          delete clip.dataset.revealing;
+          clip.style.removeProperty('height');
+          clip.style.removeProperty('--disclosure-rim');
         }
-        clearPanel(panel);
-      }
+      });
     });
   }
-  function clearPanel(panel) {
-    motions.delete(panel);
-    panel.style.removeProperty('transform');
-    panel.style.removeProperty('opacity');
-    panel.style.removeProperty('--opening-glint');
-  }
-  // A real layout slot reserves the space under a popup, including native top-layer dialogs.
+
   const slot = document.createElement('div');
   slot.className = 'panel-slot';
   slot.setAttribute('aria-hidden', 'true');
@@ -273,67 +274,108 @@
   const scene = document.querySelector('.scene');
   const header = rail?.querySelector('.connection-panel');
   const footer = rail?.querySelector('.stop-panel');
+  const scroller = rail?.querySelector('.inspector-scroll');
   const toolbar = scene?.querySelector('.scene-top');
   const compact = matchMedia('(max-width: 800px)');
-  let docked, triggerButton, lastViewport, layoutFrame = 0;
+  const stage = document.createElement('div');
+  stage.className = 'morph-stage';
+  stage.inert = true;
+  stage.setAttribute('aria-hidden', 'true');
+  const shell = document.createElement('div');
+  shell.className = 'morph-material';
+  stage.append(shell);
+  const bodies = new WeakMap();
+  for (const panel of document.querySelectorAll('.scene-settings,dialog')) {
+    const body = document.createElement('div');
+    body.className = 'panel-body';
+    body.append(...panel.childNodes);
+    panel.append(body);
+    panel.dataset.morphable = '';
+    bodies.set(panel, body);
+  }
+  let docked, triggerButton, lastViewport, resting, launch, flight, pendingShow, layoutFrame = 0;
   const layoutSizes = new ResizeObserver(scheduleLayout);
 
-  function undock(panel) {
-    if (docked !== panel) return;
-    layoutSizes.disconnect();
-    cancelAnimationFrame(layoutFrame);
-    layoutFrame = 0;
-    slot.remove();
-    scene?.style.removeProperty('--sheet-space');
-    scene?.style.removeProperty('--sheet-top');
-    panel.removeAttribute('data-anchored');
-    for (const prop of ['width','max-height','left','top','transform-origin']) panel.style.removeProperty(prop);
-    docked = triggerButton = lastViewport = null;
+  function bounds(element) {
+    const { x, y, width: w, height: h } = element.getBoundingClientRect();
+    const css = getComputedStyle(element);
+    const radius = css.borderTopLeftRadius;
+    const r = Math.min(w / 2, h / 2, parseFloat(radius) * (radius.endsWith('%') ? Math.min(w, h) / 100 : 1));
+    return { x, y, w, h, r: r || 0 };
+  }
+  function copyFace(button) {
+    const face = button.cloneNode(true);
+    face.querySelectorAll('canvas').forEach(e => e.remove());
+    for (const node of [face, ...face.querySelectorAll('*')]) {
+      node.removeAttribute('id');
+      node.removeAttribute('name');
+      node.removeAttribute('autofocus');
+    }
+    face.classList.remove('liquid-host');
+    face.classList.add('morph-face');
+    face.removeAttribute('style');
+    face.removeAttribute('data-morph-source');
+    face.tabIndex = -1;
+    const style = getComputedStyle(button);
+    for (const prop of ['display','align-items','justify-content','gap','padding','font','color',
+      'background','border','border-radius','box-shadow','white-space','text-align']) {
+      face.style.setProperty(prop, style.getPropertyValue(prop));
+    }
+    face.style.width = button.offsetWidth + 'px';
+    face.style.height = button.offsetHeight + 'px';
+    return face;
+  }
+  function reserve(portion) {
+    const t = clamp01(portion);
+    const belowToolbar = slot.parentElement === scene;
+    slot.style.height = (resting.h * t) + 'px';
+    slot.style.marginBlock = (belowToolbar ? 0 : 7 * t) + 'px';
+    if (belowToolbar) scene.style.setProperty('--sheet-space', ((resting.h + 16) * t) + 'px');
+    else scene?.style.removeProperty('--sheet-space');
   }
   function followSlot() {
-    if (!docked) return;
-    const box = slot.getBoundingClientRect();
-    docked.style.left = box.left + 'px';
-    docked.style.top = box.top + 'px';
+    if (!docked || flight) return;
+    const {left, top} = slot.getBoundingClientRect();
+    docked.style.left = left + 'px';
+    docked.style.top = top + 'px';
+    resting = bounds(docked);
   }
   function layoutPanel(reveal = false) {
     if (!docked) return;
     const viewport = window.visualViewport;
-    const vTop = viewport?.offsetTop || 0;
-    const vHeight = viewport?.height || innerHeight;
+    const vTop = viewport?.offsetTop || 0, vHeight = viewport?.height || innerHeight;
     const mobile = compact.matches;
-    const viewportSize = [innerWidth, Math.round(vHeight), mobile].join('/');
-    const resized = lastViewport && lastViewport !== viewportSize;
-    lastViewport = viewportSize;
+    const key = [innerWidth, Math.round(vHeight), mobile].join('/');
+    const resized = lastViewport && lastViewport !== key;
+    if (flight) {
+      if (!resized) return;
+      finishPanel(flight.opening);
+      if (!docked) return;
+    }
+    lastViewport = key;
     const belowToolbar = mobile && scene.contains(triggerButton);
     const after = !mobile ? header : belowToolbar ? toolbar : (triggerButton.closest('.room-actions') || triggerButton);
     if (after.nextElementSibling !== slot) after.after(slot);
     const foot = footer.getBoundingClientRect();
-    let available;
-    if (!mobile) {
-      available = Math.min(foot.top, vTop + vHeight) - Math.max(header.getBoundingClientRect().bottom, vTop) - 22;
-    } else {
-      const footerVisible = foot.height && foot.top < vTop + vHeight && foot.bottom > vTop;
-      const limit = footerVisible ? foot.top : vTop + vHeight;
-      available = limit - vTop - 24;
-      if (belowToolbar) {
-        const top = toolbar.getBoundingClientRect().bottom - scene.getBoundingClientRect().top + 9;
-        scene.style.setProperty('--sheet-top', top + 'px');
-        available -= Math.max(0, toolbar.getBoundingClientRect().bottom - vTop);
-      }
+    const footerVisible = foot.height && foot.top < vTop + vHeight && foot.bottom > vTop;
+    let available = !mobile
+      ? Math.min(foot.top, vTop + vHeight) - Math.max(header.getBoundingClientRect().bottom, vTop) - 22
+      : (footerVisible ? foot.top : vTop + vHeight) - vTop - 24;
+    if (belowToolbar) {
+      const top = toolbar.getBoundingClientRect().bottom;
+      scene.style.setProperty('--sheet-top', (top - scene.getBoundingClientRect().top + 9) + 'px');
+      available -= Math.max(0, top - vTop);
     }
-    const bounds = slot.getBoundingClientRect();
-    docked.style.width = bounds.width + 'px';
-    docked.style.maxHeight = Math.max(80, Math.min(620, available)) + 'px';
-    const height = docked.offsetHeight;
-    slot.style.height = height + 'px';
-    if (belowToolbar) scene.style.setProperty('--sheet-space', (height + 16) + 'px');
-    else scene.style.removeProperty('--sheet-space');
+    docked.style.width = slot.getBoundingClientRect().width + 'px';
+    const limit = Math.max(80, Math.min(620, available));
+    docked.style.maxHeight = limit + 'px';
+    docked.style.setProperty('--panel-limit', (limit - 2) + 'px');
+    resting = bounds(docked);
+    reserve(1);
     if (mobile && (resized || (reveal && !belowToolbar))) {
+      const box = slot.getBoundingClientRect();
       const safeBottom = Math.min(vTop + vHeight, foot.top > vTop ? foot.top : Infinity) - 10;
-      const toTop = bounds.top - vTop - 12;
-      const overflow = Math.max(0, bounds.top + height - safeBottom);
-      const shift = Math.min(toTop, overflow);
+      const shift = Math.min(box.top - vTop - 12, Math.max(0, box.bottom - safeBottom));
       if (shift) window.scrollBy({top: shift, behavior: 'instant'});
     }
     followSlot();
@@ -342,35 +384,187 @@
     if (!docked || layoutFrame) return;
     layoutFrame = requestAnimationFrame(() => { layoutFrame = 0; layoutPanel(); });
   }
-  function open(panel, button) {
-    if (!rail || !header || !footer || !button) { animatePanel(panel, true); return; }
-    const origin = button.getBoundingClientRect();
-    if (docked !== panel) {
-      // A modal takes the current shelf immediately, including during a modeless dismissal.
-      if (docked) {
-        const old = docked;
-        clearPanel(old);
-        if (old.tagName === 'DIALOG') old.close();
-        else { old.hidden = true; document.getElementById('settingsToggle')?.setAttribute('aria-expanded','false'); }
-        undock(old);
-      }
-      docked = panel;
-      triggerButton = button;
-      panel.dataset.anchored = 'true';
-      layoutPanel(true);
-      for (const item of [panel, header, footer, toolbar, rail]) if (item) layoutSizes.observe(item);
-    }
-    animatePanel(panel, true, origin);
+  function stopFlight() {
+    if (!docked) return;
+    motions.delete(docked);
+    docked.removeAttribute('data-morphing');
+    docked.style.removeProperty('transform');
+    const body = bodies.get(docked);
+    for (const prop of ['transform','clip-path','opacity']) body.style.removeProperty(prop);
+    triggerButton.removeAttribute('data-morph-source');
+    triggerButton.style.removeProperty('--source-alpha');
+    stage.remove();
+    shell.replaceChildren();
+    flight = null;
   }
-  const close = panel => { if (panel.open || (panel.tagName !== 'DIALOG' && !panel.hidden)) animatePanel(panel, false); };
-  window.GlassMotion = { anchor: open, open, close };
+  function undock(panel) {
+    if (docked !== panel) return;
+    stopFlight();
+    layoutSizes.disconnect();
+    cancelAnimationFrame(layoutFrame);
+    layoutFrame = 0;
+    slot.remove();
+    scene?.style.removeProperty('--sheet-space');
+    scene?.style.removeProperty('--sheet-top');
+    panel.removeAttribute('data-anchored');
+    for (const prop of ['width','max-height','left','top','--panel-limit']) panel.style.removeProperty(prop);
+    docked = triggerButton = lastViewport = resting = launch = null;
+  }
+  function finishPanel(opening) {
+    const panel = docked;
+    if (!panel) return;
+    if (flight) {
+      reserve(opening ? 1 : 0);
+      if (flight.scrollFrom !== flight.scrollTo) window.scrollTo({top: opening ? flight.scrollTo : flight.scrollFrom, behavior:'instant'});
+      if (!opening && rail.contains(triggerButton)) scroller.scrollTop = launch.railY;
+    }
+    stopFlight();
+    if (opening) { layoutPanel(); return; }
+    undock(panel);
+    if (panel.tagName === 'DIALOG') panel.close();
+    else panel.hidden = true;
+    if (pendingShow) {
+      const next = pendingShow;
+      queueMicrotask(() => {
+        if (pendingShow !== next) return;
+        pendingShow = null;
+        next();
+      });
+    }
+  }
+
+  function startFlight(opening, source, originalScroll) {
+    if (reduced.matches || document.hidden || !source.w || !source.h) { finishPanel(opening); return; }
+    if (!flight) {
+      const to = resting;
+      const face = copyFace(triggerButton);
+      const material = getComputedStyle(docked);
+      shell.style.setProperty('--rest-fill', material.backgroundColor);
+      shell.style.setProperty('--rest-image', material.backgroundImage);
+      shell.style.setProperty('--rest-shadow', material.boxShadow);
+      shell.replaceChildren(face);
+      const detach = source.x + source.w < to.x || source.x > to.x + to.w ||
+        source.y + source.h < to.y || source.y > to.y + to.h;
+      flight = { from: source, to, face, detach, scrollFrom: originalScroll, scrollTo: scrollY,
+        faceW: triggerButton.offsetWidth || source.w, faceH: triggerButton.offsetHeight || source.h };
+      docked.dataset.morphing = '';
+      triggerButton.dataset.morphSource = '';
+      docked.prepend(stage);
+      panelOptics.prepare(source, to);
+    }
+    flight.opening = opening;
+    animateValue(docked, opening ? 0 : 1, opening ? 1 : 0, {
+      stiffness: flight.detach ? (opening ? 138 : 205) : (opening ? 228 : 315),
+      damping: flight.detach ? (opening ? 16 : 21) : (opening ? 17.8 : 25), precision: .002,
+      paint: paintFlight, finish: () => finishPanel(opening)
+    });
+  }
+  function paintFlight(progress) {
+    if (!flight) return;
+    const {from: a, to: b, face, detach} = flight;
+    const t = clamp01(progress), swell = t * (1 - t);
+    // For a detached toolbar button, peel down and clear the connection header
+    // before spreading sideways into the inspector. A card expands on the spot.
+    const aroundHeader = detach && a.y + a.h <= b.y && a.x + a.w <= b.x;
+    const across = aroundHeader ? ease((t - .28) / .72) : t;
+    const down = aroundHeader ? ease(t / .52) : t;
+    const rebound = Math.max(0, progress - 1);
+    const rubber = distance => 8 * Math.tanh(rebound * distance / 8);
+    const landing = .046 * Math.tanh(Math.max(0,-progress) / .035);
+    const x = mix(a.x, b.x, across) + rubber(b.x - a.x) + a.w * landing / 2;
+    const y = mix(a.y, b.y, down) + rubber(b.y - a.y) + a.h * landing / 2;
+    const right = mix(a.x + a.w, b.x + b.w, aroundHeader ? across : t + .31 * swell) + rubber(b.x + b.w - a.x - a.w) - a.w * landing / 2;
+    const bottom = mix(a.y + a.h, b.y + b.h, t - .23 * swell) + rubber(b.y + b.h - a.y - a.h) - a.h * landing / 2;
+    const w = Math.max(2, right - x), h = Math.max(2, bottom - y);
+    const r = Math.min(w / 2, h / 2, mix(a.r, b.r, t) + 6 * Math.sin(t * Math.PI));
+    const sx = w / b.w, sy = h / b.h;
+    const inverse = 'scale(' + 1 / sx + ',' + 1 / sy + ')';
+    docked.style.transform = 'translate3d(' + (x-b.x) + 'px,' + (y-b.y) + 'px,0) scale(' + sx + ',' + sy + ')';
+    stage.style.transform = inverse;
+    shell.style.width = w + 'px';
+    shell.style.height = h + 'px';
+    shell.style.borderRadius = r + 'px';
+    shell.style.setProperty('--material-alpha', ease(t / .34));
+    face.style.opacity = 1 - ease((t - .07) / .39);
+    face.style.transform = 'translate3d(' + ((w-a.w*(1-landing))*.28) + 'px,' + ((h-a.h*(1-landing))*.20) + 'px,0) scale(' + a.w*(1-landing)/flight.faceW + ',' + a.h*(1-landing)/flight.faceH + ')';
+    triggerButton.style.setProperty('--source-alpha', ease((t - (detach ? .16 : .62)) / .28));
+    const body = bodies.get(docked);
+    body.style.transform = inverse;
+    body.style.clipPath = 'inset(0px ' + Math.max(0,b.w-w) + 'px ' + Math.max(0,b.h-h) + 'px 0px round ' + r + 'px)';
+    body.style.opacity = ease((t - .21) / .54);
+    reserve(ease(t));
+    if (flight.scrollFrom !== flight.scrollTo) window.scrollTo({top: mix(flight.scrollFrom,flight.scrollTo,ease(t)),behavior:'instant'});
+    panelOptics.draw(a, {x,y,w,h,r}, t, detach, motions.get(docked)?.velocity || 0);
+  }
+  function open(panel, button, source, pageY = scrollY) {
+    if (!button || !rail || !header || !footer) return;
+    pendingShow = null;
+    source ||= bounds(button);
+    if (docked === panel && flight) { startFlight(true, flight.from, flight.scrollFrom); return; }
+    if (docked === panel) return;
+    if (docked) {
+      const old = docked;
+      if (old.tagName !== 'DIALOG') document.getElementById('settingsToggle')?.setAttribute('aria-expanded','false');
+      finishPanel(false);
+    }
+    docked = panel;
+    triggerButton = button;
+    launch = { pageY, railY: scroller.scrollTop, viewportWidth: innerWidth };
+    panel.dataset.anchored = 'true';
+    layoutPanel(true);
+    for (const item of [panel, header, footer, toolbar, rail]) if (item) layoutSizes.observe(item);
+    startFlight(true, source, pageY);
+  }
+  function close(panel) {
+    if (panel !== docked) {
+      if (panel.open) panel.close();
+      else if (panel.tagName !== 'DIALOG') panel.hidden = true;
+      return;
+    }
+    if (flight) { if (flight.opening) startFlight(false, flight.from, flight.scrollFrom); return; }
+    if (reduced.matches || document.hidden) { finishPanel(false); return; }
+    // Measure the *current* return control in the collapsed layout. Selection,
+    // keyboard, scrolling and rotation may all have changed it since opening.
+    const pageY = scrollY, railY = scroller.scrollTop;
+    reserve(0);
+    if (rail.contains(triggerButton)) scroller.scrollTop = launch.railY;
+    if (compact.matches && launch.viewportWidth === innerWidth) window.scrollTo({top:launch.pageY,behavior:'instant'});
+    let source = bounds(triggerButton);
+    if (compact.matches && (source.y < 0 || source.y + source.h > innerHeight)) {
+      window.scrollBy({top:source.y - innerHeight * .23,behavior:'instant'});
+      source = bounds(triggerButton);
+    }
+    const landingY = scrollY;
+    reserve(1);
+    scroller.scrollTop = railY;
+    window.scrollTo({top:pageY,behavior:'instant'});
+    startFlight(false, source, landingY);
+  }
+  function show(panel, button, afterShow) {
+    // There is one shelf. When a second control is tapped, let the previous
+    // surface land first, then measure the new trigger in the settled layout.
+    if (docked && docked !== panel) {
+      pendingShow = () => {
+        if (button.isConnected && !button.disabled && button.getClientRects().length) show(panel, button, afterShow);
+      };
+      if (docked.tagName !== 'DIALOG') triggerButton.setAttribute('aria-expanded','false');
+      close(docked);
+      return;
+    }
+    const source = bounds(button), pageY = scrollY;
+    panel.showModal();
+    open(panel, button, source, pageY);
+    afterShow?.();
+  }
+  window.GlassMotion = { anchor: open, open, show, close };
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') pendingShow = null; });
   window.addEventListener('resize', scheduleLayout);
   window.visualViewport?.addEventListener('resize', scheduleLayout);
   window.visualViewport?.addEventListener('scroll', scheduleLayout);
   document.addEventListener('scroll', event => { if (docked && !docked.contains(event.target)) followSlot(); }, true);
   for (const dialog of document.querySelectorAll('dialog')) {
     dialog.addEventListener('cancel', event => { event.preventDefault(); close(dialog); });
-    dialog.addEventListener('close', () => { if (!dialog.open) { clearPanel(dialog); undock(dialog); } });
+    dialog.addEventListener('close', () => { if (!dialog.open) undock(dialog); });
     dialog.addEventListener('toggle', () => {
       if (dialog.open && docked !== dialog) open(dialog, document.getElementById('identityBadge'));
     });
@@ -505,6 +699,151 @@
     gl.useProgram(program);
     return Object.fromEntries(names.map(name => [name, gl.getUniformLocation(program, name)]));
   }
+
+  // A second surface in the same optical family as the selection lens. The
+  // emitter, pinching filament and moving rim share one signed distance field.
+  const panelFragment = `#version 300 es
+    precision highp float;
+    uniform vec4 area, box, emitter, contacts;
+    uniform vec2 radii;
+    uniform float radius, sourceRadius, grip, phase, light, speed, connected, residue;
+    out vec4 color;
+    float rounded(vec2 p, vec4 b, float r) {
+      vec2 q=abs(p-b.xy)-b.zw*.5+r;
+      return length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;
+    }
+    float joinGlass(float a,float b,float k) {
+      float h=clamp(.5+.5*(b-a)/k,0.0,1.0);
+      return mix(b,a,h)-k*h*(1.0-h);
+    }
+    float ribbon(float p) { return pow(.5+.5*cos(p),8.0); }
+    void main() {
+      vec2 p=area.xy+vec2(gl_FragCoord.x/radii.x, 1.0-gl_FragCoord.y/radii.y)*area.zw;
+      float glass=rounded(p,box,radius), d=glass;
+      vec2 line=contacts.zw-contacts.xy;
+      float along=clamp(dot(p-contacts.xy,line)/max(dot(line,line),.001),0.0,1.0);
+      vec2 direction=line/max(length(line),.001);
+      // Two menisci remain on the lips just after the waist pinches apart.
+      float bead=length(p-contacts.xy-direction*grip*.47*residue)-grip*.73*residue;
+      float tail=length(p-contacts.zw+direction*grip*.63*residue)-grip*.82*residue;
+      if(residue>.001) {
+        float source=rounded(p,emitter,sourceRadius);
+        float collar=max(source,length(p-contacts.xy)-grip*1.8);
+        d=joinGlass(d,joinGlass(collar,bead,max(.15,grip*residue)),max(.15,grip*.6*residue));
+        d=joinGlass(d,tail,max(.15,grip*residue));
+      }
+      if(connected>.0) {
+        float waist=mix(.055,.74,connected);
+        float width=grip*mix(1.35,1.1,along)*(1.0-(1.0-waist)*sin(3.14159*along));
+        float strand=length(p-contacts.xy-line*along)-width*min(1.0,connected*3.5);
+        d=joinGlass(d,strand,max(1.0,grip*1.7*connected));
+      }
+      float aa=max(.65,fwidth(d));
+      vec2 grad=vec2(dFdx(d),-dFdy(d));
+      vec2 n=grad/max(.0001,length(grad));
+      if(d>aa*1.5 || d < -18.0) {color=vec4(0);return;}
+      float bevel=min(16.0,max(4.0,min(box.z,box.w)*.23));
+      float depth=clamp(-d/bevel,0.0,1.0);
+      vec3 normal=normalize(vec3(n*2.2*pow(1.0-depth,1.65),1));
+      vec3 ray=refract(vec3(0,0,-1),normal,1.0/1.5);
+      vec2 offset=ray.xy/max(.35,-ray.z)*30.0;
+      float u=dot(p-contacts.xy,vec2(.037,-.051))-phase*5.2-speed*.19;
+      float k=dot(offset,vec2(.09,.12));
+      float c0=ribbon(u+k*.89),c1=ribbon(u+k*.95),c2=ribbon(u+k),c3=ribbon(u+k*1.06),c4=ribbon(u+k*1.13);
+      vec3 spectrum=vec3(.72*c0+.28*c1,.18*c1+.64*c2+.18*c3,.27*c3+.73*c4);
+      float facing=dot(n,normalize(vec2(-.58,-.8)));
+      float lip=exp(-pow((d+1.05)/1.04,2.0));
+      float moon=exp(-pow((depth-.24)/.17,2.0));
+      float glint=lip*(.45+.62*max(0.0,facing)) + moon*(.19+.74*c2);
+      float outer=smoothstep(-1.0,1.0,glass);
+      float energy=(1.0-smoothstep(-aa,aa,d))*(glint+outer*.51);
+      vec3 pearl=mix(vec3(.62,.72,1.0),vec3(1.0,.93,.84),.5+.5*facing);
+      vec3 tint=mix(mix(vec3(.55,.67,.91),vec3(.44,.53,.72),light),pearl,.43+.49*lip);
+      color=vec4(tint*(.77+.32*spectrum),clamp(energy,0.0,1.0));
+    }`;
+
+  function popupOptics() {
+    const canvas=document.createElement('canvas');
+    canvas.className='morph-optics';
+    const ns='http://www.w3.org/2000/svg';
+    const svg=document.createElementNS(ns,'svg');
+    svg.setAttribute('class','morph-filament');
+    const path=document.createElementNS(ns,'path');
+    svg.append(path);
+    stage.append(svg,canvas);
+    let gl, uniforms, area, pin, available=true;
+    function warm() {
+      if (!available || uniforms || opaque.matches || reduced.matches) return;
+      try {
+        gl ||= canvas.getContext('webgl2',{alpha:true,antialias:false,depth:false,stencil:false,premultipliedAlpha:false,powerPreference:'low-power'});
+        if (gl) uniforms=createProgram(gl,panelFragment,['area','box','emitter','contacts','radii','radius','sourceRadius','grip','phase','light','speed','connected','residue']);
+      } catch { /* Keep the vector filament on platforms without a drawable surface. */ }
+      available=!!uniforms;
+    }
+    canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();uniforms=null;available=false;});
+    canvas.addEventListener('webglcontextrestored',()=>{available=true;});
+    // Projection onto a rounded rectangle, including its curved corners.
+    function nearest(b,x,y) {
+      const r=b.r, ax=Math.max(b.x+r,Math.min(b.x+b.w-r,x)), ay=Math.max(b.y+r,Math.min(b.y+b.h-r,y));
+      const dx=x-ax,dy=y-ay, f=Math.min(1,r/Math.max(.0001,Math.hypot(dx,dy)));
+      return [ax+dx*f,ay+dy*f];
+    }
+    function prepare(a,b) {
+      warm();
+      const x=Math.min(a.x,b.x)-22,y=Math.min(a.y,b.y)-22;
+      const w=Math.max(a.x+a.w,b.x+b.w)-x+22,h=Math.max(a.y+a.h,b.y+b.h)-y+22;
+      area={x,y,w,h};
+      pin=nearest(a,b.x+b.w/2,b.y+b.h/2);
+      if (uniforms) {
+        const ratio=Math.min(devicePixelRatio||1,1.5,1050/Math.max(w,h),Math.sqrt(245000/(w*h)));
+        const bw=Math.max(1,Math.round(w*ratio)),bh=Math.max(1,Math.round(h*ratio));
+        if(canvas.width!==bw)canvas.width=bw;
+        if(canvas.height!==bh)canvas.height=bh;
+        gl.viewport(0,0,bw,bh);
+        gl.uniform4f(uniforms.area,x,y,w,h);
+        gl.uniform4f(uniforms.emitter,a.x+a.w/2,a.y+a.h/2,a.w,a.h);
+        gl.uniform1f(uniforms.sourceRadius,a.r);
+        gl.uniform2f(uniforms.radii,bw,bh);
+      }
+      for(const element of [svg,canvas]) {element.style.width=w+'px';element.style.height=h+'px';}
+      svg.setAttribute('viewBox','0 0 '+w+' '+h);
+    }
+    function draw(a,b,t,detach,velocity) {
+      const tip=nearest(b,...pin);
+      const dx=tip[0]-pin[0],dy=tip[1]-pin[1], gap=Math.hypot(dx,dy);
+      const grip=Math.max(5,Math.min(13,Math.min(a.w,a.h)*.29));
+      const reach=Math.min(95,Math.max(56,grip*8.4));
+      const attach=detach && gap>.35 ? ease(t/.12) : 0;
+      const contact=attach*(1-ease((gap-reach*.37)/(reach*.63)));
+      const residue=attach*(1-ease((gap-reach*.82)/(reach*.60)))*(1-ease((t-.82)/.18));
+      const alpha=ease(t/.10)*Math.min(1,Math.abs(velocity)*.46+Math.sin(Math.PI*t));
+      const plane=uniforms&&!opaque.matches?canvas:svg;
+      canvas.style.display=plane===canvas?'block':'none';
+      svg.style.display=plane===svg&&contact&&!opaque.matches?'block':'none';
+      plane.style.transform='translate3d('+(area.x-b.x)+'px,'+(area.y-b.y)+'px,0)';
+      plane.style.opacity=alpha;
+      if(plane===canvas) {
+        gl.uniform4f(uniforms.box,b.x+b.w/2,b.y+b.h/2,b.w,b.h);
+        gl.uniform4f(uniforms.contacts,...pin,...tip);
+        gl.uniform1f(uniforms.radius,b.r);
+        gl.uniform1f(uniforms.grip,grip);
+        gl.uniform1f(uniforms.phase,t);
+        gl.uniform1f(uniforms.speed,Math.tanh(velocity*.16));
+        gl.uniform1f(uniforms.light,Number(document.documentElement.dataset.theme==='light'));
+        gl.uniform1f(uniforms.connected,contact);
+        gl.uniform1f(uniforms.residue,residue);
+        gl.drawArrays(gl.TRIANGLES,0,3);
+      } else if(contact) {
+        const nx=-dy/gap,ny=dx/gap,point=(along,r)=>(pin[0]-area.x+dx*along+nx*r)+','+(pin[1]-area.y+dy*along+ny*r);
+        const end=grip*Math.min(1,contact*3.5),waist=end*contact;
+        path.setAttribute('d','M'+point(0,end)+' Q'+point(.5,waist*.25)+' '+point(1,end*.78)
+          +' L'+point(1,-end*.78)+' Q'+point(.5,-waist*.25)+' '+point(0,-end)+'Z');
+      }
+    }
+    if(window.requestIdleCallback)requestIdleCallback(warm,{timeout:1800});
+    return {prepare,draw};
+  }
+  const panelOptics=rail && popupOptics();
 
   // One small onscreen WebGL surface follows the interacting control. At rest the
   // DOM keeps the selection, text, focus and hit targets with no rendering loop.

@@ -55,7 +55,16 @@ window.Workbench = (() => {
     byId('experimentCount').textContent=matches.length+' / '+items.length+' 个实验';
   }
   function load(registry){items=registry;const groups=['全部',...new Set(items.map(x=>x.category||'其他'))];byId('experimentFilters').replaceChildren();for(const name of groups){const b=el('button',name===category?'active':'',name);b.setAttribute('aria-pressed',String(name===category));b.onclick=()=>{category=name;for(const other of byId('experimentFilters').children){other.classList.toggle('active',other===b);other.setAttribute('aria-pressed',String(other===b));}renderList();};byId('experimentFilters').append(b);}select(items.find(x=>x.enabled)?.id);}
-  byId('experimentPicker').onclick=()=>{if(locked)return;document.dispatchEvent(new Event('control-suspend'));byId('experimentSearch').value='';renderList();dialog.showModal();window.GlassMotion?.open(dialog,byId('experimentPicker'));byId('experimentSearch').focus();};
+  byId('experimentPicker').onclick=()=>{
+    if(locked)return;
+    document.dispatchEvent(new Event('control-suspend'));
+    const search=byId('experimentSearch');
+    search.value='';
+    renderList();
+    const focusSearch=()=>search.focus({preventScroll:true});
+    if(window.GlassMotion?.show)window.GlassMotion.show(dialog,byId('experimentPicker'),focusSearch);
+    else{dialog.showModal();focusSearch();}
+  };
   byId('libraryClose').onclick=closeLibrary;dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)closeLibrary();}});byId('experimentSearch').oninput=renderList;
   const settings=byId('sceneSettings'), settingsToggle=byId('settingsToggle');
   function closeSettings(){
