@@ -59,45 +59,107 @@ function circle(x,y,r,color,fill=true){
  const p=screen(x,y);context.beginPath();context.arc(p[0],p[1],r*map.scale,0,Math.PI*2);
  if(fill){context.fillStyle=color;context.fill()}else{context.strokeStyle=color;context.lineWidth=2;context.stroke()}
 }
+// Drawing palette only. Scene geometry and all screen/world conversions use metres.
+const mapInk = {
+ dark: {grid:'#a1b3d82b', fine:'#c3ccdf2b', axis:'#9eafd565', tick:'#a7b2cb', text:'#e6eaf4', label:'#1c2231ee',
+        cloud:'#b4cdff', path:'#c3b3ec', trail:'#f0b582', cone:'#ffbb82', block:'#a9c5e7', wash:'#eab07b18'},
+ light:{grid:'#4c597435', fine:'#68769347', axis:'#596d9e79', tick:'#55617a', text:'#28334b', label:'#f2f3f9ed',
+        cloud:'#34568c', path:'#655385', trail:'#995820', cone:'#9e561f', block:'#476283', wash:'#ba6f2718'}
+};
+function drawGrid(ink){
+ const lo=world(0,map.height), hi=world(map.width,0), origin=screen(0,0);
+ context.lineWidth=1;
+ // Sub-metre dots follow the world origin when the operator pans or zooms.
+ if(map.scale>=55){
+  const divisions=map.scale<150?4:10, spacing=map.scale/divisions;
+  context.strokeStyle=ink.fine;
+  context.setLineDash([1,spacing-1]);context.lineDashOffset=-origin[1];
+  context.beginPath();
+  for(let i=Math.ceil(lo[0]*divisions);i<=hi[0]*divisions;i++){
+   const x=screen(i/divisions,0)[0];context.moveTo(x,0);context.lineTo(x,map.height);
+  }
+  context.stroke();context.setLineDash([]);context.lineDashOffset=0;
+ }
+ context.strokeStyle=ink.grid;context.beginPath();
+ for(let x=Math.ceil(lo[0]);x<=hi[0];x++){const p=screen(x,0);context.moveTo(p[0],0);context.lineTo(p[0],map.height)}
+ for(let y=Math.ceil(lo[1]);y<=hi[1];y++){const p=screen(0,y);context.moveTo(0,p[1]);context.lineTo(map.width,p[1])}
+ context.stroke();
+ context.strokeStyle=ink.axis;context.beginPath();
+ context.moveTo(origin[0],0);context.lineTo(origin[0],map.height);
+ context.moveTo(0,origin[1]);context.lineTo(map.width,origin[1]);context.stroke();
+ context.font='10px ui-monospace, Consolas, monospace';context.fillStyle=ink.tick;
+ const stride=map.scale<50?2:1;
+ for(let x=Math.ceil(lo[0]/stride)*stride;x<=hi[0];x+=stride){
+  const p=screen(x,0);
+  if(p[0]>53&&p[0]<map.width-12)context.fillText(String(x),p[0]+4,map.height-9);
+ }
+ for(let y=Math.ceil(lo[1]/stride)*stride;y<=hi[1];y+=stride){
+  const p=screen(0,y);
+  if(p[1]>185&&p[1]<map.height-29)context.fillText(String(y),9,p[1]-5);
+ }
+ context.fillText('X (m)',9,map.height-9);
+ context.fillText('Y (m)',9,168);
+}
+function mapLabel(centerX,y,gap,label,ink){
+ if(centerX<0||centerX>map.width||y<0||y>map.height)return;
+ context.font='11px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+ const width=context.measureText(label).width;
+ const right=centerX+gap;
+ const x=right+width+6<=map.width ? right : Math.max(6,centerX-gap-width);
+ context.fillStyle=ink.label;context.beginPath();context.roundRect(x-5,y-13,width+10,18,5);context.fill();
+ context.fillStyle=ink.text;context.fillText(label,x,y);
+}
+function drawObstacle(kind,x,y,draft,ink){
+ const [px,py]=screen(x,y);
+ const cone=kind==='cone', color=cone?ink.cone:ink.block;
+ const halfWidth=(cone ? .16 : .24)*map.scale, halfHeight=cone?halfWidth:.55*map.scale;
+ context.strokeStyle=color;context.lineWidth=1.6;context.fillStyle=draft?ink.wash:color;
+ context.setLineDash(draft?[4,3]:[]);
+ context.beginPath();
+ if(cone)context.arc(px,py,halfWidth,0,Math.PI*2);
+ else context.rect(px-halfWidth,py-halfHeight,2*halfWidth,2*halfHeight);
+ context.fill();context.stroke();context.setLineDash([]);
+ if(cone&&halfWidth>=8){
+  // Plan-view cone cap. The outer circle always shows the true footprint.
+  context.strokeStyle=draft?color:ink.label;context.lineWidth=1.4;
+  context.beginPath();context.arc(px,py,halfWidth*.47,0,Math.PI*2);context.stroke();
+  context.fillStyle=draft?color:ink.label;
+  context.beginPath();context.arc(px,py,Math.max(1.4,halfWidth*.15),0,Math.PI*2);context.fill();
+ }
+ if(draft)mapLabel(px,py-halfHeight+1,halfWidth+8, cone?'桩桶 · 草稿':'路障 · 草稿',ink);
+}
+function drawGoal(point,label,draft,ink){
+ const [x,y]=point,[px,py]=screen(x,y);
+ context.setLineDash(draft?[5,4]:[]);circle(x,y,.20,ink.path,false);context.setLineDash([]);
+ const arm=Math.min(6,.10*map.scale);
+ context.strokeStyle=ink.path;context.lineWidth=1.5;context.beginPath();
+ context.moveTo(px-arm,py);context.lineTo(px+arm,py);context.moveTo(px,py-arm);context.lineTo(px,py+arm);context.stroke();
+ mapLabel(px,py+4,.20*map.scale+8,label,ink);
+}
 function draw(){
- if(!context)return;context.clearRect(0,0,map.width,map.height);
- const colors={grid:'#46697425',text:'#101619',path:'#286b48',trail:'#8b591e',cloud:'#277b88'};
- context.lineWidth=1;context.strokeStyle=colors.grid;
- const lo=world(0,map.height),hi=world(map.width,0);
- for(let x=Math.ceil(lo[0]);x<=hi[0];x++){const p=screen(x,0);context.beginPath();context.moveTo(p[0],0);context.lineTo(p[0],map.height);context.stroke()}
- for(let y=Math.ceil(lo[1]);y<=hi[1];y++){const p=screen(0,y);context.beginPath();context.moveTo(0,p[1]);context.lineTo(map.width,p[1]);context.stroke()}
- context.fillStyle=colors.text;context.font='11px Consolas,monospace';context.fillText('1 m 网格 · X → / Y ↑',16,map.height-15);
+ if(!context)return;
+ const ink=mapInk[document.documentElement.dataset.theme]||mapInk.light;
+ context.clearRect(0,0,map.width,map.height);
+ drawGrid(ink);
  if(live()){
-  line(state.path||[],colors.path);line(state.trail||[],colors.trail,2);
-  context.fillStyle=colors.cloud;
+  context.setLineDash([5,4]);line(state.path||[],ink.path);context.setLineDash([]);
+  line(state.trail||[],ink.trail,2);context.fillStyle=ink.cloud;
   for(const p of state.points||[]){const [x,y]=screen(p[0],p[1]);context.fillRect(x-1,y-1,2,2)}
  }
  const actual=live()?state.objects||[]:[];
- for(const [kind,x,y] of actual){
-  if(kind==='cone')circle(x,y,.16,'#e68743');
-  else{const p=screen(x-.24,y+.55);context.fillStyle='#758d99';context.fillRect(...p,.48*map.scale,1.10*map.scale)}
- }
+ for(const [kind,x,y] of actual)drawObstacle(kind,x,y,false,ink);
  if(!live()||sceneEdited&&!sceneMatches()){
-  context.setLineDash([5,4]);context.lineWidth=1.5;
-  for(const [kind,x,y] of objects){
-   if(kind==='cone')circle(x,y,.16,'#96682d',false);
-   else{const p=screen(x-.24,y+.55);context.strokeStyle='#627b86';context.strokeRect(...p,.48*map.scale,1.10*map.scale)}
-   const p=screen(x,y);context.fillStyle=colors.text;context.fillText('草稿',p[0]+12,p[1]-10);
-  }
-  context.setLineDash([]);
+  for(const [kind,x,y] of objects)drawObstacle(kind,x,y,true,ink);
  }
  const actualGoal=live()&&state.phase==='running'&&Array.isArray(state.goal)?state.goal:null;
- if(actualGoal){
-  circle(...actualGoal,.20,colors.path,false);const p=screen(...actualGoal);context.fillStyle=colors.text;context.fillText('执行目标',p[0]+12,p[1]-12);
- }
+ if(actualGoal)drawGoal(actualGoal,'执行目标',false,ink);
  if(!actualGoal||goalEdited&&JSON.stringify(goal)!==JSON.stringify(actualGoal)){
-  context.setLineDash(goalEdited?[5,4]:[]);circle(...goal,.20,colors.path,false);context.setLineDash([]);
-  const p=screen(...goal);context.fillStyle=colors.text;context.fillText(goalEdited?'草稿终点':'待执行终点',p[0]+12,p[1]-12);
+  drawGoal(goal,goalEdited?'草稿终点':'待执行终点',goalEdited,ink);
  }
  if(live()&&state.pose){
   const [x,y,h]=state.pose,p=screen(x,y);
-  circle(x,y,.06,colors.trail);line([[x,y],[x+.32*Math.cos(h),y+.32*Math.sin(h)]],colors.trail,2.5);
-  context.fillStyle=colors.text;context.fillText('实时位姿',p[0]+10,p[1]+16);
+  circle(x,y,.06,ink.trail);line([[x,y],[x+.32*Math.cos(h),y+.32*Math.sin(h)]],ink.trail,2.5);
+  mapLabel(p[0],p[1]+16,10,'实时位姿',ink);
  }
 }
 document.addEventListener('themechange',draw);

@@ -4,8 +4,8 @@ const $=id=>document.getElementById(id),canvas=$('cloudCanvas');
 let renderer;
 try {renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true,powerPreference:'high-performance'});}
 catch(error){$('sceneEmpty').querySelector('h2').textContent='三维渲染不可用';$('sceneEmpty').querySelector('p').textContent='请在浏览器中启用图形加速后刷新';$('goalHint').textContent='请在浏览器中启用图形加速后再选点';throw error;}
-renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));renderer.setClearColor(0xe1eaec,0);
-const scene=new THREE.Scene();scene.fog=new THREE.FogExp2(0xe1eaec,.018);
+renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));renderer.setClearColor(0xe9ecf2,0);
+const scene=new THREE.Scene();scene.fog=new THREE.FogExp2(0xe9ecf2,.018);
 const camera=new THREE.PerspectiveCamera(46,1,.05,500);camera.up.set(0,0,1);
 const overhead=new THREE.OrthographicCamera(-10,10,10,-10,.05,500);overhead.up.set(0,1,0);
 let topView=false,visibleWidth=1,viewportWidth=1,viewportHeight=1;
@@ -50,17 +50,19 @@ const material=new THREE.ShaderMaterial({transparent:true,depthWrite:false,unifo
         color=lightTheme?vec3(.36,.19,.69):vec3(.72,.59,1.0);
         if(enhance&&(kind==1.0||kind==4.0))alpha*=.28;
       }else if(enhance){
-        color=lightTheme?vec3(.25,.38,.43):vec3(.48,.66,.71);
+        color=lightTheme?vec3(.28,.33,.43):vec3(.57,.62,.72);
         if(kind==1.0){alpha*=.12;}
         else if(kind==2.0){color=lightTheme?vec3(.79,.26,.035):vec3(1.0,.64,.20);}
-        else if(kind==3.0){color=lightTheme?vec3(.10,.49,.55):vec3(.27,.78,.82);alpha*=.76;}
+        else if(kind==3.0){color=lightTheme?vec3(.20,.38,.63):vec3(.49,.69,.98);alpha*=.76;}
         else if(kind==4.0){alpha*=overheadView?.025:.09;}
         else{alpha*=.65;}
       }else{
         float t=clamp(range/max(radius,1.0),0.0,1.0);
-        vec3 low=vec3(1.0,.15,.05),mid=vec3(.15,1.0,.25),high=vec3(.05,.25,1.0);
-        color=singleColor?vec3(.32,.73,.79):(t<.55?mix(low,mid,t/.55):mix(mid,high,(t-.55)/.45));
-        if(lightTheme)color*=.57;
+        vec3 nearInk=lightTheme?vec3(.59,.30,.13):vec3(1.0,.74,.50);
+        vec3 midInk=lightTheme?vec3(.40,.34,.56):vec3(.70,.73,.98);
+        vec3 farInk=lightTheme?vec3(.18,.35,.61):vec3(.47,.70,1.0);
+        vec3 monoInk=lightTheme?vec3(.22,.34,.54):vec3(.72,.83,.99);
+        color=singleColor?monoInk:(t<.55?mix(nearInk,midInk,t/.55):mix(midInk,farInk,(t-.55)/.45));
       }
       gl_FragColor=vec4(color,alpha*(1.0-smoothstep(.27,.50,d)));
     }`});
@@ -125,8 +127,8 @@ function setEnhancement(on){
 }
 $('mapEnhance').onchange=()=>setEnhancement($('mapEnhance').checked);
 $('showGround').onchange=()=>{overlayData=null;styleCloud();};
-const grid=new THREE.GridHelper(200,200,0x68868b,0x92a8aa);grid.rotation.x=Math.PI/2;grid.material.transparent=true;grid.material.opacity=.25;scene.add(grid);
-function applyTheme(){const dark=document.documentElement.dataset.theme==='dark';scene.fog.color.setHex(dark?0x10151c:0xe1eaec);grid.material.opacity=dark?.18:.22;material.uniforms.lightTheme.value=!dark;}
+const grid=new THREE.GridHelper(200,200,0x74809c,0x97a4bc);grid.rotation.x=Math.PI/2;grid.material.transparent=true;grid.material.opacity=.25;scene.add(grid);
+function applyTheme(){const dark=document.documentElement.dataset.theme==='dark';scene.fog.color.setHex(dark?0x14171f:0xe9ecf2);grid.material.opacity=dark?.18:.22;material.uniforms.lightTheme.value=!dark;}
 document.addEventListener('themechange',applyTheme);applyTheme();
 const axes=new THREE.AxesHelper(1.5);axes.material.transparent=true;axes.material.opacity=.38;scene.add(axes);
 const trailMaterial=new THREE.MeshBasicMaterial({color:0xecc48c,transparent:true,opacity:.9,side:THREE.DoubleSide,depthTest:false,depthWrite:false});
@@ -143,7 +145,7 @@ function mazeLine(color){
   const line=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color,depthTest:false}));
   line.renderOrder=6;mazeLayer.add(line);return line;
 }
-const planned=mazeLine(0xffd778),driven=mazeLine(0x7cd8d0);
+const planned=mazeLine(0xffd778),driven=mazeLine(0x98bbf1);
 const nearbyGeometry=new THREE.BufferGeometry(),nearbyPositions=new THREE.Float32BufferAttribute(new Float32Array(768*3),3);
 nearbyPositions.setUsage(THREE.DynamicDrawUsage);nearbyGeometry.setAttribute('position',nearbyPositions);nearbyGeometry.setDrawRange(0,0);
 const nearby=new THREE.Points(nearbyGeometry,new THREE.PointsMaterial({color:0xff825d,size:2.5,sizeAttenuation:false,transparent:true,opacity:.88,depthWrite:false}));
